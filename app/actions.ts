@@ -3,17 +3,22 @@
 import prisma from '@/lib/prisma'
 import { revalidatePath } from 'next/cache'
 import { CreateOrderSchema } from '@/lib/schemas';
-import { requireAdmin, recordAuditLog, verifySlipVerification } from '@/lib/auth';
+import { requireAdmin, requireMemberSession, recordAuditLog, verifySlipVerification } from '@/lib/auth';
 
 export async function getGroups() {
     return await prisma.group.findMany({
-        include: { members: true }
+        include: {
+            members: {
+                select: { id: true, name: true, groupId: true },
+            },
+        },
     })
 }
 
 export async function getMembers(groupId: number) {
     return await prisma.member.findMany({
-        where: { groupId }
+        where: { groupId },
+        select: { id: true, name: true, groupId: true },
     })
 }
 
@@ -42,7 +47,8 @@ export async function getPromptPayConfig() {
     };
 }
 
-export async function cancelMemberOrder(orderId: number, memberId: number) {
+export async function cancelMemberOrder(orderId: number) {
+    const member = await requireMemberSession();
     const order = await prisma.order.findUnique({
         where: { id: orderId }
     });
@@ -51,7 +57,7 @@ export async function cancelMemberOrder(orderId: number, memberId: number) {
         throw new Error('ไม่พบคำสั่งซื้อ');
     }
 
-    if (order.memberId !== memberId) {
+    if (order.memberId !== member.id) {
         throw new Error('ไม่มีสิทธิ์ยกเลิกคำสั่งซื้อนี้');
     }
 
@@ -185,6 +191,11 @@ export async function createOrder(data: {
     status?: string,
     slips?: { url: string, bank: string, amount: number, date: string, time: string, verifyToken?: string, transRef?: string | null, qrHash?: string | null }[]
 }) {
+    const memberSession = await requireMemberSession();
+    if (memberSession.id !== data.memberId) {
+        throw new Error('ไม่มีสิทธิ์สั่งซื้อในนามสมาชิกนี้');
+    }
+
     // Validate Input
     const validation = CreateOrderSchema.safeParse(data);
     if (!validation.success) {
@@ -303,7 +314,9 @@ export async function createOrder(data: {
                 } : undefined
             },
             include: {
-                member: true
+                member: {
+                    select: { id: true, name: true, groupId: true },
+                },
             }
         });
 
@@ -373,7 +386,14 @@ export async function getSummary(roundId?: number) {
         prisma.order.findMany({
             where: { roundId: targetRoundId },
             include: {
-                member: { include: { group: true } },
+                member: {
+                    select: {
+                        id: true,
+                        name: true,
+                        groupId: true,
+                        group: { select: { id: true, name: true } },
+                    },
+                },
                 items: { include: { product: true } }
             },
             orderBy: { createdAt: 'desc' }
@@ -443,8 +463,9 @@ export async function getSummary(roundId?: number) {
     return { orders, totalSmall, totalLarge, totalPrice, topBuyers }
 }
 
-export async function getMemberOrders(memberId: number, roundId?: number) {
-    const where: any = { memberId }
+export async function getMemberOrders(roundId?: number) {
+    const member = await requireMemberSession();
+    const where: any = { memberId: member.id }
     if (roundId) where.roundId = roundId
 
     return await prisma.order.findMany({

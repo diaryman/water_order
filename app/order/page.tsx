@@ -5,8 +5,10 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { getGroups, getProducts, getPaymentMethods, getPromptPayConfig } from '../actions';
 import { chatbotUploadSlipAndCreateOrder, chatbotVerifySlip } from '@/app/chatbot-actions';
+import { getAuthenticatedMember } from '@/app/member-auth-actions';
 import { useToast } from '@/app/components/ToastProvider';
 import PickupPassModal from '@/app/components/PickupPassModal';
+import MemberPinDialog from '@/app/components/MemberPinDialog';
 
 type Member = { id: number; name: string; groupId: number };
 type Group = { id: number; name: string; members: Member[] };
@@ -100,14 +102,17 @@ export default function OrderPage() {
     const [draftRestored, setDraftRestored] = useState(false);
     const [showCreatedPickupPass, setShowCreatedPickupPass] = useState(false);
     const [showQrModal, setShowQrModal] = useState(false);
+    const [authenticatedMember, setAuthenticatedMember] = useState<{ id: number; name: string; groupId: number } | null>(null);
+    const [showPinDialog, setShowPinDialog] = useState(false);
 
     useEffect(() => {
-        Promise.all([getGroups(), getProducts(), getPromptPayConfig(), getPaymentMethods()]).then(
-            ([g, p, pp, pm]) => {
+        Promise.all([getGroups(), getProducts(), getPromptPayConfig(), getPaymentMethods(), getAuthenticatedMember()]).then(
+            ([g, p, pp, pm, member]) => {
                 setGroups(g as Group[]);
                 setProducts(p as Product[]);
                 setPromptPayConfig(pp);
                 setPaymentMethods(pm as PaymentMethod[]);
+                setAuthenticatedMember(member);
             }
         );
 
@@ -591,9 +596,15 @@ export default function OrderPage() {
                                     type="button"
                                     className="app-btn-ink w-100 py-2"
                                     disabled={!selectedMemberId || totalItems === 0}
-                                    onClick={() => setStep(2)}
+                                    onClick={() => {
+                                        if (authenticatedMember?.id === Number(selectedMemberId)) {
+                                            setStep(2);
+                                        } else {
+                                            setShowPinDialog(true);
+                                        }
+                                    }}
                                 >
-                                    ไปหน้าชำระเงิน <i className="bi bi-arrow-right"></i>
+                                    {authenticatedMember?.id === Number(selectedMemberId) ? 'ไปหน้าชำระเงิน' : 'ยืนยัน PIN และไปชำระเงิน'} <i className="bi bi-arrow-right"></i>
                                 </button>
                                 {(!selectedMemberId || totalItems === 0) && (
                                     <div className="text-muted text-center small mt-2">
@@ -604,6 +615,17 @@ export default function OrderPage() {
                         </div>
                     </div>
                 </div>
+                {showPinDialog && selectedMember && (
+                    <MemberPinDialog
+                        memberId={selectedMember.id}
+                        memberName={selectedMember.name}
+                        onAuthenticated={(member) => {
+                            setAuthenticatedMember(member);
+                            setStep(2);
+                        }}
+                        onClose={() => setShowPinDialog(false)}
+                    />
+                )}
             </>
         );
     }

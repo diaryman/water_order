@@ -2,17 +2,24 @@ import { getOrder } from '@/app/receipt/actions';
 import { getTheme } from '@/app/admin/actions';
 import ReceiptPrintButton from '@/app/receipt/components/ReceiptPrintButton';
 import Link from 'next/link';
+import { getMemberSession } from '@/lib/auth';
 
 export default async function ReceiptPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
-    const [order, theme] = await Promise.all([getOrder(Number(id)), getTheme()]);
+    const member = await getMemberSession();
+    const [order, theme] = await Promise.all([
+        member ? getOrder(Number(id)) : Promise.resolve(null),
+        getTheme(),
+    ]);
 
     if (!order) {
         return (
             <div data-theme={theme} className="theme-page">
                 <div className="container py-5 text-center">
                     <div style={{ fontSize: '3rem', marginBottom: '1rem' }}>❌</div>
-                    <h4 style={{ color: 'var(--t-heading)' }}>ไม่พบคำสั่งซื้อ</h4>
+                    <h4 style={{ color: 'var(--t-heading)' }}>
+                        {member ? 'ไม่พบคำสั่งซื้อหรือไม่มีสิทธิ์เข้าถึง' : 'กรุณายืนยันตัวตนสมาชิกก่อน'}
+                    </h4>
                     <Link href="/" className="theme-btn d-inline-flex mt-3">กลับหน้าหลัก</Link>
                 </div>
             </div>

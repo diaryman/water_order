@@ -189,22 +189,33 @@ export async function getUnreadNotificationCount(_adminId?: number) {
 export async function getOrderStatusHistory(orderId: number) {
   try {
     await requireAdmin();
-    const history = await prisma.orderStatusHistory.findMany({
-      where: { orderId },
-      include: {
-        changedByAdmin: {
-          select: {
-            id: true,
-            username: true,
+    const [order, history] = await Promise.all([
+      prisma.order.findUnique({
+        where: { id: orderId },
+        select: { status: true },
+      }),
+      prisma.orderStatusHistory.findMany({
+        where: { orderId },
+        include: {
+          changedByAdmin: {
+            select: {
+              id: true,
+              username: true,
+            },
           },
         },
-      },
-      orderBy: { createdAt: 'asc' },
-    });
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
+
+    if (!order) {
+      return { success: false, error: 'ไม่พบคำสั่งซื้อ', data: [], currentStatus: null };
+    }
 
     return {
       success: true,
       data: history,
+      currentStatus: order.status,
     };
   } catch (error) {
     console.error('[getOrderStatusHistory] Error:', error);
@@ -212,6 +223,7 @@ export async function getOrderStatusHistory(orderId: number) {
       success: false,
       error: 'Failed to fetch order history',
       data: [],
+      currentStatus: null,
     };
   }
 }

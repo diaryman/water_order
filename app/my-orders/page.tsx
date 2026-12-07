@@ -4,9 +4,11 @@ import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { getGroups, getMemberOrders, getCurrentRound, cancelMemberOrder } from '../actions';
+import { getAuthenticatedMember, logoutMember } from '@/app/member-auth-actions';
 import { useToast } from '@/app/components/ToastProvider';
 import { ConfirmModal } from '@/app/components/ConfirmModal';
 import PickupPassModal from '@/app/components/PickupPassModal';
+import MemberPinDialog from '@/app/components/MemberPinDialog';
 
 type Member = { id: number; name: string; groupId: number };
 type Group = { id: number; name: string; members: Member[] };
@@ -47,14 +49,22 @@ export default function MyOrdersPage() {
     const [isLoading, setIsLoading] = useState(false);
     const [cancelOrderId, setCancelOrderId] = useState<number | null>(null);
     const [pickupOrder, setPickupOrder] = useState<Order | null>(null);
+    const [authenticatedMember, setAuthenticatedMember] = useState<{ id: number; name: string; groupId: number } | null>(null);
+    const [memberAuthLoaded, setMemberAuthLoaded] = useState(false);
+    const [showPinDialog, setShowPinDialog] = useState(false);
 
     useEffect(() => {
-        getGroups().then(g => setGroups(g as Group[]));
-        getCurrentRound().then(r => setCurrentRound(r as Round | null));
-        const savedGroupId = localStorage.getItem('water_selectedGroupId');
-        const savedMemberId = localStorage.getItem('water_selectedMemberId');
-        if (savedGroupId) setSelectedGroupId(Number(savedGroupId));
-        if (savedMemberId) setSelectedMemberId(Number(savedMemberId));
+        Promise.all([getGroups(), getCurrentRound(), getAuthenticatedMember()])
+            .then(([groupsData, round, member]) => {
+                setGroups(groupsData as Group[]);
+                setCurrentRound(round as Round | null);
+                setAuthenticatedMember(member);
+                const savedGroupId = localStorage.getItem('water_selectedGroupId');
+                const savedMemberId = localStorage.getItem('water_selectedMemberId');
+                if (savedGroupId) setSelectedGroupId(Number(savedGroupId));
+                if (savedMemberId) setSelectedMemberId(Number(savedMemberId));
+            })
+            .finally(() => setMemberAuthLoaded(true));
     }, []);
 
     useEffect(() => {
@@ -82,11 +92,11 @@ export default function MyOrdersPage() {
     );
 
     const refreshOrders = async () => {
-        if (!selectedMemberId) return;
+        if (!selectedMemberId || authenticatedMember?.id !== Number(selectedMemberId)) return;
         setIsLoading(true);
         const roundId = !showAllRounds && currentRound ? currentRound.id : undefined;
         try {
-            const data = await getMemberOrders(Number(selectedMemberId), roundId);
+            const data = await getMemberOrders(roundId);
             setOrders(data as Order[]);
         } finally {
             setIsLoading(false);
@@ -94,12 +104,18 @@ export default function MyOrdersPage() {
     };
 
     useEffect(() => {
-        if (selectedMemberId) {
+        if (selectedMemberId && authenticatedMember?.id === Number(selectedMemberId)) {
             refreshOrders();
         } else {
             setOrders([]);
         }
-    }, [selectedMemberId, showAllRounds, currentRound]);
+    }, [selectedMemberId, showAllRounds, currentRound, authenticatedMember]);
+
+    useEffect(() => {
+        if (memberAuthLoaded && selectedMemberId && authenticatedMember?.id !== Number(selectedMemberId)) {
+            setShowPinDialog(true);
+        }
+    }, [memberAuthLoaded, selectedMemberId, authenticatedMember]);
 
     const handleReorder = (order: Order) => {
         if (!currentRound || !currentRound.isAcceptingOrders) {
@@ -127,9 +143,9 @@ export default function MyOrdersPage() {
     };
 
     const confirmCancelOrder = async () => {
-        if (!selectedMemberId || !cancelOrderId) return;
+        if (!cancelOrderId) return;
         try {
-            await cancelMemberOrder(cancelOrderId, Number(selectedMemberId));
+            await cancelMemberOrder(cancelOrderId);
             success('ยกเลิกคำสั่งซื้อเรียบร้อยแล้ว');
             setCancelOrderId(null);
             await refreshOrders();
@@ -160,14 +176,16 @@ export default function MyOrdersPage() {
                         <button
                             type="button"
                             className="btn btn-sm btn-link p-0 text-decoration-none"
-                            onClick={() => {
+                            onClick={async () => {
+                                await logoutMember();
+                                setAuthenticatedMember(null);
                                 setSelectedMemberId('');
                                 setSelectedGroupId('');
                                 localStorage.removeItem('water_selectedMemberId');
                                 localStorage.removeItem('water_selectedGroupId');
                             }}
                         >
-                            ล้างการเลือก
+                            ออกและล้างการเลือก
                         </button>
                     )}
                 </div>
@@ -249,7 +267,15 @@ export default function MyOrdersPage() {
 
             {/* Orders List */}
             {selectedMemberId ? (
-                isLoading ? (
+                authenticatedMember?.id !== Number(selectedMemberId) ? (
+                    <div className="text-center py-5">
+                        <i className="bi bi-lock fs-1 text-muted d-block mb-2"></i>
+                        <div className="small text-muted mb-3">ยืนยัน PIN เพื่อดูประวัติของ {selectedMember?.name || 'สมาชิก'}</div>
+                        <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowPinDialog(true)}>
+                            ยืนยันด้วย PIN
+                        </button>
+                    </div>
+                ) : isLoading ? (
                     <div className="text-center py-5">
                         <div className="spinner-border spinner-border-sm text-primary me-2"></div>
                         <span className="small text-muted">กำลังโหลดข้อมูล...</span>
@@ -384,6 +410,17 @@ export default function MyOrdersPage() {
                     memberName={selectedMember.name}
                     groupName={selectedMember.groupName}
                     onClose={() => setPickupOrder(null)}
+                />
+            )}
+            {showPinDialog && selectedMember && authenticatedMember?.id !== selectedMember.id && (
+                <MemberPinDialog
+                    memberId={selectedMember.id}
+                    memberName={selectedMember.name}
+                    onAuthenticated={(member) => {
+                        setAuthenticatedMember(member);
+                        setShowPinDialog(false);
+                    }}
+                    onClose={() => setShowPinDialog(false)}
                 />
             )}
         </div>

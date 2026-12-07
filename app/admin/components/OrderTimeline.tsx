@@ -22,6 +22,7 @@ interface OrderTimelineProps {
 
 const STATUS_COLORS: { [key: string]: { bg: string; text: string; icon: string } } = {
   'PENDING': { bg: 'bg-warning', text: 'text-dark', icon: 'hourglass-split' },
+  'SLIP_REVIEW': { bg: 'bg-warning', text: 'text-dark', icon: 'image' },
   'PAID': { bg: 'bg-info', text: 'text-white', icon: 'credit-card' },
   'COMPLETED': { bg: 'bg-success', text: 'text-white', icon: 'check-circle' },
   'CANCELLED': { bg: 'bg-danger', text: 'text-white', icon: 'x-circle' }
@@ -29,6 +30,7 @@ const STATUS_COLORS: { [key: string]: { bg: string; text: string; icon: string }
 
 const STATUS_LABELS: { [key: string]: string } = {
   'PENDING': 'รอตรวจสอบ',
+  'SLIP_REVIEW': 'รอตรวจสลิป',
   'PAID': 'จ่ายแล้ว',
   'COMPLETED': 'สำเร็จ',
   'CANCELLED': 'ยกเลิก'

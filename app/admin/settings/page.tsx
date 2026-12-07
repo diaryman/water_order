@@ -4,6 +4,7 @@ import {
     getAiSettingsForAdmin,
     getPromptPaySettings,
     getOrgSettings,
+    getAnnouncementSettings,
     getAdminAccounts,
     getCurrentAdminId,
 } from '@/app/admin/actions';
@@ -18,6 +19,7 @@ export default async function SettingsPage() {
         aiSettings,
         promptpaySettings,
         orgSettings,
+        announcementSettings,
         adminAccounts,
         currentAdminId,
     ] = await Promise.all([
@@ -26,6 +28,7 @@ export default async function SettingsPage() {
         getAiSettingsForAdmin(),
         getPromptPaySettings(),
         getOrgSettings(),
+        getAnnouncementSettings(),
         getAdminAccounts(),
         getCurrentAdminId(),
     ]);
@@ -37,6 +40,7 @@ export default async function SettingsPage() {
             aiSettings={aiSettings}
             promptpaySettings={promptpaySettings}
             orgSettings={orgSettings}
+            announcementSettings={announcementSettings}
             adminAccounts={adminAccounts}
             currentAdminId={currentAdminId}
         />

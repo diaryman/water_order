@@ -3,6 +3,8 @@
 import { useState, useRef, useEffect } from 'react'
 import { askNongNam, chatbotUploadSlipAndCreateOrder, getChatbotData, chatbotVerifySlip } from '@/app/chatbot-actions'
 import { uploadFile } from '@/app/admin/actions'
+import { getAuthenticatedMember } from '@/app/member-auth-actions'
+import MemberPinDialog from './MemberPinDialog'
 import mermaid from 'mermaid'
 
 type OrderData = {
@@ -56,6 +58,8 @@ export default function Chatbot() {
     const [cart, setCart] = useState<Record<number, number>>({})
     const [pendingOrder, setPendingOrder] = useState<OrderData | null>(null)
     const [uploadedSlips, setUploadedSlips] = useState<{ url: string; amount: number; bank: string; date: string; time: string; isCorrectRecipient?: boolean | null; isCorrectAmount?: boolean | null }[]>([])
+    const [authenticatedMember, setAuthenticatedMember] = useState<{ id: number; name: string; groupId: number } | null>(null)
+    const [showMemberPin, setShowMemberPin] = useState(false)
 
     // UI enhancements state
     const [memberSearchTerm, setMemberSearchTerm] = useState('')
@@ -82,6 +86,9 @@ export default function Chatbot() {
                 setPayments(data.payments)
                 setIsAcceptingOrders(data.isAcceptingOrders)
             })
+        }
+        if (isOpen) {
+            getAuthenticatedMember().then(setAuthenticatedMember)
         }
     }, [isOpen])
 
@@ -117,11 +124,16 @@ export default function Chatbot() {
         setOrderStep('select_member')
     }
 
-    const selectMember = (member: { id: number; name: string }) => {
+    const selectMember = async (member: { id: number; name: string }) => {
         setSelectedMember(member)
         addUserMessage(`👤 ${member.name}`)
         setCart({})
         setOrderStep('select_products')
+        const session = authenticatedMember || await getAuthenticatedMember();
+        setAuthenticatedMember(session);
+        if (session?.id !== member.id) {
+            setShowMemberPin(true)
+        }
     }
 
     const updateCart = (productId: number, delta: number) => {
@@ -135,6 +147,11 @@ export default function Chatbot() {
     const confirmProducts = () => {
         const totalItems = Object.values(cart).reduce((a, b) => a + b, 0)
         if (totalItems === 0) return
+        if (!selectedMember || authenticatedMember?.id !== selectedMember.id) {
+            setShowMemberPin(true)
+            addBotMessage('กรุณายืนยัน PIN ของสมาชิกก่อนดำเนินการสั่งซื้อค่ะ')
+            return
+        }
 
         const items = Object.entries(cart)
             .filter(([_, qty]) => qty > 0)
@@ -740,6 +757,14 @@ export default function Chatbot() {
                     style={{ zIndex: 2000 }} onClick={() => setShowQr(null)}>
                     <img src={showQr} alt="QR Big" style={{ maxWidth: '90%', maxHeight: '90%', borderRadius: '1rem' }} />
                 </div>
+            )}
+            {showMemberPin && selectedMember && (
+                <MemberPinDialog
+                    memberId={selectedMember.id}
+                    memberName={selectedMember.name}
+                    onAuthenticated={setAuthenticatedMember}
+                    onClose={() => setShowMemberPin(false)}
+                />
             )}
         </>
     )

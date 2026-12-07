@@ -1,10 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { verifySlipVerification } from '@/lib/auth';
+import { getMemberSession, verifySlipVerification } from '@/lib/auth';
 import { checkRateLimit } from '@/lib/ratelimit';
 
 export async function POST(request: NextRequest) {
     try {
+        const member = await getMemberSession();
+        if (!member) {
+            return NextResponse.json({ error: 'กรุณายืนยันตัวตนสมาชิกก่อนส่งสลิป' }, { status: 401 });
+        }
+
         const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
         if (!checkRateLimit(`submit-slip:${ip}`, 15, 60_000)) {
             return NextResponse.json({ error: 'ทำรายการถี่เกินไป กรุณารอสักครู่' }, { status: 429 });
@@ -21,6 +26,9 @@ export async function POST(request: NextRequest) {
         const order = await prisma.order.findUnique({ where: { id: parsedOrderId } });
         if (!order) {
             return NextResponse.json({ error: 'ไม่พบคำสั่งซื้อ' }, { status: 404 });
+        }
+        if (order.memberId !== member.id) {
+            return NextResponse.json({ error: 'ไม่มีสิทธิ์ส่งสลิปสำหรับคำสั่งซื้อนี้' }, { status: 403 });
         }
 
         if (order.status === 'CANCELLED' || order.status === 'COMPLETED' || order.status === 'PAID') {

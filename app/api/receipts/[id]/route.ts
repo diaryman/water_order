@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { createReceiptPdf } from '@/lib/receipt-pdf';
+import { getMemberSession } from '@/lib/auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
+  const member = await getMemberSession();
+  if (!member) {
+    return NextResponse.json({ error: 'กรุณายืนยันตัวตนสมาชิกก่อนดาวน์โหลดใบเสร็จ' }, { status: 401 });
+  }
+
   const orderId = Number(id);
   if (!Number.isInteger(orderId) || orderId <= 0) {
     return NextResponse.json({ error: 'เลขที่ออเดอร์ไม่ถูกต้อง' }, { status: 400 });
@@ -15,7 +21,14 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
   const order = await prisma.order.findUnique({
     where: { id: orderId },
     include: {
-      member: { include: { group: true } },
+      member: {
+        select: {
+          id: true,
+          name: true,
+          groupId: true,
+          group: { select: { id: true, name: true } },
+        },
+      },
       items: { include: { product: true } },
       round: true,
       statusHistory: { orderBy: { createdAt: 'asc' } },
@@ -23,6 +36,9 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
   });
 
   if (!order) return NextResponse.json({ error: 'ไม่พบคำสั่งซื้อ' }, { status: 404 });
+  if (order.memberId !== member.id) {
+    return NextResponse.json({ error: 'ไม่มีสิทธิ์เข้าถึงใบเสร็จนี้' }, { status: 403 });
+  }
   if (order.status !== 'PAID' && order.status !== 'COMPLETED') {
     return NextResponse.json({ error: 'คำสั่งซื้อนี้ยังไม่ยืนยันการชำระเงิน' }, { status: 403 });
   }

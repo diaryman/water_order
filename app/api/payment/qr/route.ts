@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { generatePromptPayPayload } from '@/lib/promptpay';
 import prisma from '@/lib/prisma';
 import { checkRateLimit } from '@/lib/ratelimit';
+import { getMemberSession } from '@/lib/auth';
 
 export async function GET(request: NextRequest) {
     const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
@@ -27,6 +28,11 @@ export async function GET(request: NextRequest) {
             return NextResponse.json({ error: 'Invalid amount' }, { status: 400 });
         }
     } else if (orderId) {
+        const member = await getMemberSession();
+        if (!member) {
+            return NextResponse.json({ error: 'กรุณายืนยันตัวตนสมาชิกก่อนดู QR' }, { status: 401 });
+        }
+
         // ดึงข้อมูล order จาก DB
         const parsedOrderId = Number(orderId);
         if (!Number.isInteger(parsedOrderId) || parsedOrderId <= 0) {
@@ -36,6 +42,9 @@ export async function GET(request: NextRequest) {
 
         if (!order) {
             return NextResponse.json({ error: 'Order not found' }, { status: 404 });
+        }
+        if (order.memberId !== member.id) {
+            return NextResponse.json({ error: 'ไม่มีสิทธิ์ดู QR ของคำสั่งซื้อนี้' }, { status: 403 });
         }
         totalAmount = order.total;
     } else {

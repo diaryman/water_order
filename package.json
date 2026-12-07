@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint app lib middleware.ts next.config.ts"
+    "lint": "eslint app lib middleware.ts next.config.ts",
+    "test": "node --import tsx --test lib/member-auth-policy.test.ts"
   },
   "dependencies": {
     "@prisma/client": "5.22.0",

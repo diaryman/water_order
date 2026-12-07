@@ -12,8 +12,18 @@ import {
     deleteGroup,
     moveMembersToGroup,
 } from '../actions';
+import {
+    issueAllMemberPinSetupCodes,
+    issueMemberPinSetupCode,
+    issueMemberPinSetupCodes,
+    resetAllMemberPinsToDefault,
+} from '@/app/member-auth-actions';
 import { ConfirmModal } from '@/app/components/ConfirmModal';
 import { useToast } from '@/app/components/ToastProvider';
+import { MAX_MEMBER_PIN_SETUP_BATCH_SIZE } from '@/lib/member-auth-policy';
+
+type PinSetupCodeEntry = { memberName: string; code: string };
+type PinResetTarget = { kind: 'all' } | { kind: 'selected'; memberIds: number[] };
 
 export default function MembersPage() {
     const { success, error } = useToast();
@@ -40,6 +50,14 @@ export default function MembersPage() {
 
     const [showDeleteModal, setShowDeleteModal] = useState(false);
     const [deleteItem, setDeleteItem] = useState<{ id: number; type: 'member' | 'group'; name: string } | null>(null);
+    const [pinSetupCodes, setPinSetupCodes] = useState<PinSetupCodeEntry[] | null>(null);
+    const [pinSetupExpiresAt, setPinSetupExpiresAt] = useState<Date | null>(null);
+    const [codeCopied, setCodeCopied] = useState(false);
+    const [showBulkPinConfirm, setShowBulkPinConfirm] = useState(false);
+    const [pinResetTarget, setPinResetTarget] = useState<PinResetTarget | null>(null);
+    const [showSharedPinModal, setShowSharedPinModal] = useState(false);
+    const [sharedInitialPin, setSharedInitialPin] = useState('123456');
+    const [sharedPinRiskAccepted, setSharedPinRiskAccepted] = useState(false);
 
     async function loadData() {
         setLoading(true);
@@ -71,6 +89,13 @@ export default function MembersPage() {
         () => groups.reduce((sum, g) => sum + (g.members?.length || 0), 0),
         [groups]
     );
+
+    const visibleMemberIds = useMemo(
+        () => filteredGroups.flatMap((group: any) => group.members.map((member: any) => member.id)),
+        [filteredGroups]
+    );
+    const allVisibleMembersSelected = visibleMemberIds.length > 0
+        && visibleMemberIds.every((id: number) => selectedMemberIds.has(id));
 
     function handleExportCSV() {
         const rows = ['ชื่อ-สกุล,กลุ่มงาน'];
@@ -107,6 +132,18 @@ export default function MembersPage() {
         setSelectedMemberIds(prev => {
             const next = new Set(prev);
             if (next.has(id)) next.delete(id); else next.add(id);
+            return next;
+        });
+    }
+
+    function toggleSelectVisibleMembers() {
+        setSelectedMemberIds(prev => {
+            const next = new Set(prev);
+            if (visibleMemberIds.every((id: number) => next.has(id))) {
+                visibleMemberIds.forEach((id: number) => next.delete(id));
+            } else {
+                visibleMemberIds.forEach((id: number) => next.add(id));
+            }
             return next;
         });
     }
@@ -193,6 +230,107 @@ export default function MembersPage() {
         }
     }
 
+    async function handleIssuePinCode(memberId: number) {
+        setSubmitting(true);
+        try {
+            const result = await issueMemberPinSetupCode(memberId);
+            if (!result.success || !result.code || !result.memberName || !result.expiresAt) {
+                error(result.error || 'ออก PIN ตั้งต้นไม่สำเร็จ');
+                return;
+            }
+            setPinSetupCodes([{
+                memberName: result.memberName,
+                code: result.code,
+            }]);
+            setPinSetupExpiresAt(new Date(result.expiresAt));
+            setCodeCopied(false);
+        } catch {
+            error('ออก PIN ตั้งต้นไม่สำเร็จ กรุณาลองใหม่');
+        } finally {
+            setSubmitting(false);
+        }
+    }
+
+    async function handleBulkIssuePinSetupCodes() {
+        if (!pinResetTarget) return;
+        setShowBulkPinConfirm(false);
+        setSubmitting(true);
+        try {
+            const result = pinResetTarget.kind === 'all'
+                ? await issueAllMemberPinSetupCodes()
+                : await issueMemberPinSetupCodes(pinResetTarget.memberIds);
+            if (!result.success) {
+                error('error' in result && result.error ? result.error : 'ออก PIN ตั้งต้นไม่สำเร็จ');
+                return;
+            }
+            if (!('entries' in result) || !result.entries || !('expiresAt' in result) || !result.expiresAt) {
+                error('error' in result && result.error ? result.error : 'ออก PIN ตั้งต้นไม่สำเร็จ');
+                return;
+            }
+            setPinSetupCodes(result.entries);
+            setPinSetupExpiresAt(new Date(result.expiresAt));
+            setCodeCopied(false);
+            if (pinResetTarget.kind === 'selected') {
+                setSelectedMemberIds((selected) => {
+                    const next = new Set(selected);
+                    pinResetTarget.memberIds.forEach((id) => next.delete(id));
+                    return next;
+                });
+            }
+            success(`ออกรหัสตั้งต้นสำเร็จ ${result.entries.length} คน`);
+            await loadData();
+        } catch {
+            error('ออก PIN ตั้งต้นไม่สำเร็จ กรุณาลองใหม่');
+        } finally {
+            setSubmitting(false);
+            setPinResetTarget(null);
+        }
+    }
+
+    async function handleResetAllToSharedPin(event: React.FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        setSubmitting(true);
+        try {
+            const result = await resetAllMemberPinsToDefault(sharedInitialPin);
+            if (!result.success) {
+                error('error' in result && result.error ? result.error : 'ตั้ง PIN เริ่มต้นไม่สำเร็จ');
+                return;
+            }
+            success(`ตั้ง PIN เริ่มต้นให้สมาชิก ${result.count} คนแล้ว ทุกคนต้องเปลี่ยน PIN ก่อนใช้งาน`);
+            setShowSharedPinModal(false);
+            setSharedPinRiskAccepted(false);
+            await loadData();
+        } catch {
+            error('ตั้ง PIN เริ่มต้นไม่สำเร็จ กรุณาลองใหม่');
+        } finally {
+            setSubmitting(false);
+        }
+    }
+
+    function requestPinResetForSelectedMembers() {
+        const memberIds = Array.from(selectedMemberIds);
+        if (memberIds.length === 0 || memberIds.length > MAX_MEMBER_PIN_SETUP_BATCH_SIZE) return;
+        setPinResetTarget({ kind: 'selected', memberIds });
+        setShowBulkPinConfirm(true);
+    }
+
+    function requestPinResetForAllMembers() {
+        if (totalMembersCount === 0 || totalMembersCount > MAX_MEMBER_PIN_SETUP_BATCH_SIZE) return;
+        setPinResetTarget({ kind: 'all' });
+        setShowBulkPinConfirm(true);
+    }
+
+    async function copyPinSetupCodes() {
+        if (!pinSetupCodes) return;
+        try {
+            const list = pinSetupCodes.map(({ memberName, code }) => `${memberName}\t${code}`).join('\n');
+            await navigator.clipboard.writeText(list);
+            setCodeCopied(true);
+        } catch {
+            error('คัดลอกรหัสไม่ได้ กรุณาเลือกคัดลอกรหัสที่แสดง');
+        }
+    }
+
     return (
         <div className="container py-4" style={{ maxWidth: '1240px' }}>
             <div className="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
@@ -211,11 +349,31 @@ export default function MembersPage() {
                     <button className="btn btn-sm btn-outline-primary" onClick={() => { setModalMode('group'); setIsEditing(false); setEditingId(null); setItemName(''); setShowFormModal(true); }}>
                         <i className="bi bi-folder-plus me-1"></i>เพิ่มกลุ่มงาน
                     </button>
+                    <button
+                        className="btn btn-sm btn-outline-danger"
+                        disabled={loading || submitting || totalMembersCount === 0 || totalMembersCount > MAX_MEMBER_PIN_SETUP_BATCH_SIZE}
+                        onClick={requestPinResetForAllMembers}
+                        title={`รีเซ็ต PIN ทุกคน (${totalMembersCount} คน)`}
+                    >
+                        <i className="bi bi-key-fill me-1"></i>รีเซ็ต PIN ทุกคน
+                    </button>
+                    <button
+                        className="btn btn-sm btn-warning"
+                        disabled={loading || submitting || totalMembersCount === 0}
+                        onClick={() => { setSharedPinRiskAccepted(false); setShowSharedPinModal(true); }}
+                    >
+                        <i className="bi bi-exclamation-triangle me-1"></i>ตั้ง PIN เริ่มต้นร่วมกัน
+                    </button>
                     <button className="btn btn-sm btn-primary" onClick={() => { setModalMode('member'); setIsEditing(false); setEditingId(null); setItemName(''); setMemberGroupId(''); setShowFormModal(true); }}>
                         <i className="bi bi-person-plus me-1"></i>เพิ่มสมาชิก
                     </button>
                 </div>
             </div>
+            {totalMembersCount > MAX_MEMBER_PIN_SETUP_BATCH_SIZE && (
+                <div className="alert alert-warning py-2 small">
+                    รีเซ็ตพร้อมกันได้ไม่เกิน {MAX_MEMBER_PIN_SETUP_BATCH_SIZE} คน ระบบมีสมาชิก {totalMembersCount} คน
+                </div>
+            )}
 
             {/* Search & Filter */}
             <div className="card border shadow-sm p-3 mb-3" style={{ borderRadius: '12px' }}>
@@ -238,13 +396,21 @@ export default function MembersPage() {
                             {groups.map(g => <option key={g.id} value={g.id}>{g.name} ({g.members.length})</option>)}
                         </select>
                     </div>
-                    <div className="col-md-2 text-md-end small text-muted">
-                        CSV: ชื่อ-สกุล, กลุ่มงาน
+                    <div className="col-md-2 text-md-end">
+                        <button
+                            type="button"
+                            className="btn btn-sm btn-outline-primary"
+                            onClick={toggleSelectVisibleMembers}
+                            disabled={loading || visibleMemberIds.length === 0}
+                        >
+                            {allVisibleMembersSelected ? 'ยกเลิกเลือกทั้งหมด' : 'เลือกที่แสดงทั้งหมด'}
+                        </button>
                     </div>
                 </div>
+                <div className="small text-muted mt-2">CSV: ชื่อ-สกุล, กลุ่มงาน</div>
             </div>
 
-            {/* Bulk Move Bar */}
+            {/* Bulk actions */}
             {selectedMemberIds.size > 0 && (
                 <div className="d-flex align-items-center gap-2 mb-3 p-3 bg-white border rounded-3 shadow-sm flex-wrap">
                     <span className="fw-bold small text-primary">เลือก {selectedMemberIds.size} คน</span>
@@ -253,6 +419,17 @@ export default function MembersPage() {
                         {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
                     </select>
                     <button className="btn btn-sm btn-primary" disabled={!bulkTargetGroupId} onClick={handleBulkMove}>ย้ายกลุ่ม</button>
+                    <button
+                        className="btn btn-sm btn-outline-warning"
+                        disabled={submitting || selectedMemberIds.size > MAX_MEMBER_PIN_SETUP_BATCH_SIZE}
+                        onClick={requestPinResetForSelectedMembers}
+                    >
+                        <i className="bi bi-key me-1"></i>
+                        {submitting ? 'กำลังออกรหัส...' : 'ออกรหัส PIN ตั้งต้น'}
+                    </button>
+                    {selectedMemberIds.size > MAX_MEMBER_PIN_SETUP_BATCH_SIZE && (
+                        <span className="small text-danger">เลือกได้ไม่เกิน {MAX_MEMBER_PIN_SETUP_BATCH_SIZE} คนต่อครั้ง</span>
+                    )}
                     <button className="btn btn-sm btn-outline-secondary ms-auto" onClick={() => setSelectedMemberIds(new Set())}>ยกเลิกเลือก</button>
                 </div>
             )}
@@ -294,8 +471,20 @@ export default function MembersPage() {
                                                         onChange={() => toggleSelectMember(m.id)}
                                                     />
                                                     <span>{m.name}</span>
+                                                    {m.pinMustChange && (
+                                                        <span className="badge bg-warning text-dark">ต้องเปลี่ยน PIN</span>
+                                                    )}
                                                 </label>
                                                 <div className="d-flex gap-2">
+                                                    <button
+                                                        className="btn btn-link btn-sm text-secondary p-0"
+                                                        onClick={() => handleIssuePinCode(m.id)}
+                                                        disabled={submitting}
+                                                        aria-label={`${m.hasPin ? 'รีเซ็ต' : 'ออก'} PIN สำหรับ ${m.name}`}
+                                                        title={m.hasPin ? 'รีเซ็ต PIN' : 'ออก PIN ตั้งต้น'}
+                                                    >
+                                                        <i className={`bi ${m.hasPin ? 'bi-key-fill' : 'bi-key'}`}></i>
+                                                    </button>
                                                     <button
                                                         className="btn btn-link btn-sm text-primary p-0"
                                                         onClick={() => { setModalMode('member'); setIsEditing(true); setEditingId(m.id); setItemName(m.name); setMemberGroupId(String(group.id)); setShowFormModal(true); }}
@@ -392,6 +581,133 @@ export default function MembersPage() {
                     </div>
                 </div>
             )}
+
+            {pinSetupCodes && pinSetupExpiresAt && (
+                <div className="modal show d-block" role="dialog" aria-modal="true" aria-labelledby="pinSetupTitle" style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
+                    <div className="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
+                        <div className="modal-content">
+                            <div className="modal-header">
+                                <h5 id="pinSetupTitle" className="modal-title fw-bold">
+                                    รหัสตั้งต้น PIN{pinSetupCodes.length > 1 ? ` (${pinSetupCodes.length} คน)` : ''}
+                                </h5>
+                                <button type="button" className="btn-close" onClick={() => setPinSetupCodes(null)} aria-label="ปิด"></button>
+                            </div>
+                            <div className="modal-body">
+                                <div className="alert alert-warning small">
+                                    ส่งรหัสให้ตรงกับชื่อสมาชิก รหัสใช้ได้ครั้งเดียวและหมดอายุใน 24 ชั่วโมง
+                                    เมื่อปิดหน้าต่างนี้แล้ว ระบบจะไม่แสดงรหัสอีก
+                                </div>
+                                <div className="d-flex justify-content-end mb-2">
+                                    <button type="button" className="btn btn-sm btn-outline-primary" onClick={copyPinSetupCodes}>
+                                        <i className={`bi ${codeCopied ? 'bi-check2' : 'bi-clipboard'} me-1`}></i>
+                                        {codeCopied ? 'คัดลอกทั้งหมดแล้ว' : 'คัดลอกรหัสทั้งหมด'}
+                                    </button>
+                                </div>
+                                <div className="table-responsive" style={{ maxHeight: '50vh' }}>
+                                    <table className="table table-sm table-bordered align-middle mb-0">
+                                        <thead className="table-light">
+                                            <tr><th>สมาชิก</th><th className="text-center">รหัสตั้งต้น</th></tr>
+                                        </thead>
+                                        <tbody>
+                                            {pinSetupCodes.map((entry, index) => (
+                                                <tr key={`${entry.memberName}-${index}`}>
+                                                    <td>{entry.memberName}</td>
+                                                    <td className="text-center"><code className="fs-5 user-select-all">{entry.code}</code></td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div className="small text-muted mt-2">
+                                    หมดอายุ: {pinSetupExpiresAt.toLocaleString('th-TH')}
+                                </div>
+                            </div>
+                            <div className="modal-footer">
+                                <button type="button" className="btn btn-primary" onClick={() => setPinSetupCodes(null)}>ปิด</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {showSharedPinModal && (
+                <div className="modal show d-block" role="dialog" aria-modal="true" aria-labelledby="sharedPinTitle" style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
+                    <div className="modal-dialog modal-dialog-centered">
+                        <div className="modal-content">
+                            <div className="modal-header bg-warning bg-opacity-25">
+                                <h5 id="sharedPinTitle" className="modal-title fw-bold">ตั้ง PIN เริ่มต้นให้ทุกคน</h5>
+                                <button
+                                    type="button"
+                                    className="btn-close"
+                                    onClick={() => setShowSharedPinModal(false)}
+                                    aria-label="ปิด"
+                                ></button>
+                            </div>
+                            <form onSubmit={handleResetAllToSharedPin}>
+                                <div className="modal-body">
+                                    <div className="alert alert-danger small">
+                                        PIN นี้จะใช้เหมือนกันทุกบัญชี สมาชิกที่รู้ PIN สามารถเลือกชื่อคนอื่นและเปลี่ยน PIN แทนได้
+                                        แม้ระบบจะบังคับเปลี่ยน PIN ก่อนเข้าใช้งานก็ตาม ใช้เฉพาะเครือข่ายภายในที่จำกัดผู้ใช้ และแจ้งให้ทุกคนเปลี่ยนทันที
+                                    </div>
+                                    <label htmlFor="sharedInitialPin" className="form-label fw-semibold">PIN เริ่มต้นร่วมกัน (6 หลัก)</label>
+                                    <input
+                                        id="sharedInitialPin"
+                                        className="form-control form-control-lg text-center"
+                                        type="password"
+                                        inputMode="numeric"
+                                        autoComplete="off"
+                                        pattern="[0-9]{6}"
+                                        maxLength={6}
+                                        value={sharedInitialPin}
+                                        onChange={(event) => setSharedInitialPin(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                                        required
+                                    />
+                                    <div className="form-text mb-3">ค่าเริ่มต้นคือ 123456 สามารถแก้ไขก่อนยืนยันได้</div>
+                                    <div className="form-check">
+                                        <input
+                                            id="sharedPinRiskAccepted"
+                                            type="checkbox"
+                                            className="form-check-input"
+                                            checked={sharedPinRiskAccepted}
+                                            onChange={(event) => setSharedPinRiskAccepted(event.target.checked)}
+                                            required
+                                        />
+                                        <label className="form-check-label small" htmlFor="sharedPinRiskAccepted">
+                                            รับทราบความเสี่ยงและยืนยันให้รีเซ็ต PIN ของสมาชิก {totalMembersCount} คน
+                                        </label>
+                                    </div>
+                                </div>
+                                <div className="modal-footer">
+                                    <button
+                                        type="button"
+                                        className="btn btn-outline-secondary"
+                                        onClick={() => setShowSharedPinModal(false)}
+                                    >
+                                        ยกเลิก
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        className="btn btn-warning"
+                                        disabled={submitting || !sharedPinRiskAccepted}
+                                    >
+                                        {submitting ? 'กำลังรีเซ็ต...' : 'รีเซ็ต PIN ทุกคน'}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            <ConfirmModal
+                isOpen={showBulkPinConfirm}
+                title={pinResetTarget?.kind === 'all' ? 'รีเซ็ต PIN สมาชิกทุกคน' : 'รีเซ็ต PIN สมาชิกที่เลือก'}
+                message={`ออกและแสดงรหัสตั้งต้นแบบไม่ซ้ำให้สมาชิก ${pinResetTarget?.kind === 'all' ? totalMembersCount : pinResetTarget?.memberIds.length ?? 0} คน? PIN และ session ปัจจุบันของ${pinResetTarget?.kind === 'all' ? 'สมาชิกทุกคน' : 'สมาชิกที่เลือก'}จะถูกยกเลิกทันที`}
+                confirmText="ออกรหัสตั้งต้น"
+                cancelText="ยกเลิก"
+                onConfirm={handleBulkIssuePinSetupCodes}
+                onCancel={() => { setShowBulkPinConfirm(false); setPinResetTarget(null); }}
+            />
 
             <ConfirmModal
                 isOpen={showDeleteModal}

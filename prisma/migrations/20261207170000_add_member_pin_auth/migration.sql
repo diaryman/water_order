@@ -1,0 +1,4 @@
+ALTER TABLE "Member" ADD COLUMN "pinHash" TEXT;
+ALTER TABLE "Member" ADD COLUMN "pinChangedAt" DATETIME;
+ALTER TABLE "Member" ADD COLUMN "pinSetupCodeHash" TEXT;
+ALTER TABLE "Member" ADD COLUMN "pinSetupExpiresAt" DATETIME;

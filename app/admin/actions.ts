@@ -28,6 +28,8 @@ import {
 
 export type { AiSettings } from '@/lib/ai-settings'
 
+const VALID_ORDER_STATUSES = new Set(['PENDING', 'SLIP_REVIEW', 'PAID', 'COMPLETED', 'CANCELLED']);
+
 // --- Authentication ---
 export async function login(_prevState: any, formData: FormData) {
     const headerStore = await headers()
@@ -82,10 +84,22 @@ export async function getCurrentAdminId(): Promise<number | null> {
 // --- Groups & Members ---
 export async function getGroups() {
     await requireAdmin()
-    return await prisma.group.findMany({
-        include: { members: { orderBy: { name: 'asc' } } },
+    const groups = await prisma.group.findMany({
+        include: {
+            members: {
+                select: { id: true, name: true, groupId: true, pinHash: true, pinMustChange: true },
+                orderBy: { name: 'asc' },
+            },
+        },
         orderBy: { name: 'asc' },
     })
+    return groups.map((group) => ({
+        ...group,
+        members: group.members.map(({ pinHash, ...member }) => ({
+            ...member,
+            hasPin: Boolean(pinHash),
+        })),
+    }))
 }
 
 export async function createGroup(name: string) {
@@ -573,6 +587,10 @@ export async function createOrderAsAdmin(data: {
 
 export async function bulkUpdateOrderStatus(ids: number[], status: string) {
     const admin = await requireAdmin()
+    if (!VALID_ORDER_STATUSES.has(status)) {
+        throw new Error('สถานะคำสั่งซื้อไม่ถูกต้อง');
+    }
+
     const orders = await prisma.order.findMany({
         where: { id: { in: ids } },
         include: { member: true },
@@ -601,6 +619,10 @@ export async function bulkUpdateOrderStatus(ids: number[], status: string) {
 
 export async function updateOrderStatus(id: number, status: string, reason?: string) {
     const admin = await requireAdmin()
+    if (!VALID_ORDER_STATUSES.has(status)) {
+        throw new Error('สถานะคำสั่งซื้อไม่ถูกต้อง');
+    }
+
     const currentOrder = await prisma.order.findUnique({
         where: { id },
         include: { member: true },
@@ -1028,6 +1050,57 @@ export async function saveOrgSettings(data: OrgSettings) {
     ))
     await recordAuditLog('UPDATE_ORG_SETTINGS', `Org: ${data.orgName.trim()}`, admin)
     revalidatePath('/', 'layout')
+    return { success: true }
+}
+
+export type AnnouncementSettings = {
+    enabled: boolean
+    title: string
+    message: string
+}
+
+export async function getAnnouncementSettings(): Promise<AnnouncementSettings> {
+    const rows = await prisma.siteSetting.findMany({
+        where: { key: { in: ['announcement_enabled', 'announcement_title', 'announcement_message'] } },
+    })
+    const values = Object.fromEntries(rows.map(({ key, value }) => [key, value]))
+    return {
+        enabled: values.announcement_enabled === 'true',
+        title: values.announcement_title || 'ประกาศ',
+        message: values.announcement_message || '',
+    }
+}
+
+export async function saveAnnouncementSettings(data: AnnouncementSettings) {
+    const admin = await requireAdmin()
+    if (typeof data?.enabled !== 'boolean') return { error: 'สถานะการประกาศไม่ถูกต้อง' }
+
+    const title = typeof data.title === 'string' ? data.title.trim() : ''
+    const message = typeof data.message === 'string' ? data.message.trim() : ''
+    if (title.length > 80) return { error: 'หัวข้อประกาศต้องไม่เกิน 80 ตัวอักษร' }
+    if (message.length > 1000) return { error: 'ข้อความประกาศต้องไม่เกิน 1,000 ตัวอักษร' }
+    if (data.enabled && !message) return { error: 'กรุณาระบุข้อความก่อนเปิดประกาศ' }
+
+    const entries = [
+        { key: 'announcement_enabled', value: String(data.enabled) },
+        { key: 'announcement_title', value: title || 'ประกาศ' },
+        { key: 'announcement_message', value: message },
+    ]
+    await prisma.$transaction(entries.map(({ key, value }) =>
+        prisma.siteSetting.upsert({
+            where: { key },
+            update: { value },
+            create: { key, value },
+        })
+    ))
+    await recordAuditLog(
+        'UPDATE_ANNOUNCEMENT',
+        `Enabled: ${data.enabled}; MessageLength: ${message.length}`,
+        admin,
+    )
+    revalidatePath('/', 'page')
+    revalidatePath('/order', 'layout')
+    revalidatePath('/my-orders', 'layout')
     return { success: true }
 }
 

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import FrontNav from './FrontNav';
 import HomeDashboard from './HomeDashboard';
 import SmartHomePanel from './SmartHomePanel';
+import PublicAnnouncementBanner from './PublicAnnouncementBanner';
 
 type Summary = {
   totalSmall: number;
@@ -19,7 +20,7 @@ type Summary = {
   }[];
 };
 
-import type { OrgSettings } from '@/app/admin/actions';
+import type { AnnouncementSettings, OrgSettings } from '@/app/admin/actions';
 
 type HomeLayoutProps = {
   theme: string;
@@ -28,6 +29,7 @@ type HomeLayoutProps = {
   rounds: OrderRound[];
   summary: Summary;
   org?: OrgSettings;
+  announcement: AnnouncementSettings;
 };
 
 const defaultRoundId = (round: OrderRound | null, rounds: OrderRound[]) => round?.id || rounds[0]?.id || 0;
@@ -50,13 +52,14 @@ function AdminFooter() {
   );
 }
 
-export function PortalHomeLayout({ theme, siteLayout, round, rounds, summary, org }: HomeLayoutProps) {
+export function PortalHomeLayout({ theme, siteLayout, round, rounds, summary, org, announcement }: HomeLayoutProps) {
   const open = Boolean(round?.isAcceptingOrders);
   const orgName = org?.orgName || 'สวัสดิการสำนักวิทยาการสารสนเทศ';
   const orgSubtitle = org?.orgSubtitle || 'สำนักงานศาลปกครอง';
   return (
     <div data-theme={theme} data-layout={siteLayout} className="theme-page home-template-portal">
       <FrontNav isOpen={open} orgName={orgName} />
+      <PublicAnnouncementBanner announcement={announcement} />
       <main className="container py-4 py-lg-5">
         <div className="portal-heading mb-4">
           <div>
@@ -109,11 +112,12 @@ export function PortalHomeLayout({ theme, siteLayout, round, rounds, summary, or
   );
 }
 
-export function SplitHomeLayout({ theme, siteLayout, round, rounds, summary }: HomeLayoutProps) {
+export function SplitHomeLayout({ theme, siteLayout, round, rounds, summary, announcement }: HomeLayoutProps) {
   const open = Boolean(round?.isAcceptingOrders);
   return (
     <div data-theme={theme} data-layout={siteLayout} className="theme-page home-template-split">
       <FrontNav isOpen={open} />
+      <PublicAnnouncementBanner announcement={announcement} />
       <section className="split-home-hero">
         <div className="container">
           <div className="row g-5 align-items-center">
@@ -153,11 +157,12 @@ export function SplitHomeLayout({ theme, siteLayout, round, rounds, summary }: H
   );
 }
 
-export function BentoHomeLayout({ theme, siteLayout, round, rounds, summary }: HomeLayoutProps) {
+export function BentoHomeLayout({ theme, siteLayout, round, rounds, summary, announcement }: HomeLayoutProps) {
   const open = Boolean(round?.isAcceptingOrders);
   return (
     <div data-theme={theme} data-layout={siteLayout} className="theme-page home-template-bento">
       <FrontNav isOpen={open} />
+      <PublicAnnouncementBanner announcement={announcement} />
       <main className="container bento-home-main py-4 py-lg-5">
         <header className="bento-page-head">
           <div>
@@ -223,7 +228,7 @@ export function BentoHomeLayout({ theme, siteLayout, round, rounds, summary }: H
   );
 }
 
-export function AppDockHomeLayout({ theme, siteLayout, round, rounds, summary }: HomeLayoutProps) {
+export function AppDockHomeLayout({ theme, siteLayout, round, rounds, summary, announcement }: HomeLayoutProps) {
   const open = Boolean(round?.isAcceptingOrders);
   return (
     <div data-theme={theme} data-layout={siteLayout} className="theme-page home-template-dock">
@@ -233,6 +238,7 @@ export function AppDockHomeLayout({ theme, siteLayout, round, rounds, summary }:
           <StatusPill round={round} />
         </div>
       </header>
+      <PublicAnnouncementBanner announcement={announcement} />
 
       <main className="container dock-main">
         <section className="dock-welcome">

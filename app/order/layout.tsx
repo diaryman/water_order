@@ -1,13 +1,20 @@
-import { getTheme, getSiteLayout, getOrgSettings } from '@/app/admin/actions';
+import { getTheme, getSiteLayout, getOrgSettings, getAnnouncementSettings } from '@/app/admin/actions';
 import { getCurrentRound } from '@/app/actions';
 import FrontNav from '@/app/components/FrontNav';
 import Link from 'next/link';
+import PublicAnnouncementBanner from '@/app/components/PublicAnnouncementBanner';
 
 // รอบสั่งน้ำเปลี่ยนจากหน้า Admin ได้ จึงต้องอ่านสถานะล่าสุดจากฐานข้อมูลทุกครั้ง
 export const dynamic = 'force-dynamic';
 
 export default async function OrderLayout({ children }: { children: React.ReactNode }) {
-    const [theme, siteLayout, round, org] = await Promise.all([getTheme(), getSiteLayout(), getCurrentRound(), getOrgSettings()]);
+    const [theme, siteLayout, round, org, announcement] = await Promise.all([
+        getTheme(),
+        getSiteLayout(),
+        getCurrentRound(),
+        getOrgSettings(),
+        getAnnouncementSettings(),
+    ]);
 
     const isClosed = !round || !round.isAcceptingOrders;
 
@@ -15,6 +22,7 @@ export default async function OrderLayout({ children }: { children: React.ReactN
         return (
             <div data-theme={theme} data-layout={siteLayout} className="app-shell">
                 <FrontNav isOpen={false} orgName={org.orgName} />
+                <PublicAnnouncementBanner announcement={announcement} />
                 <div className="container py-5 text-center" style={{ maxWidth: '480px' }}>
                     <div className="app-panel p-5">
                         <div className="mb-3" style={{ fontSize: '2.2rem', color: 'var(--w-ink-muted)' }}><i className="bi bi-lock"></i></div>
@@ -38,6 +46,7 @@ export default async function OrderLayout({ children }: { children: React.ReactN
     return (
         <div data-theme={theme} data-layout={siteLayout} className="app-shell">
             <FrontNav isOpen={true} orgName={org.orgName} />
+            <PublicAnnouncementBanner announcement={announcement} />
             {children}
         </div>
     );

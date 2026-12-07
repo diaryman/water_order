@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { getGroups, getMemberOrders } from '@/app/actions';
+import { getAuthenticatedMember, logoutMember } from '@/app/member-auth-actions';
 import PickupPassModal from './PickupPassModal';
 
 type RoundInfo = {
@@ -62,6 +63,7 @@ export default function SmartHomePanel({ round }: { round: RoundInfo }) {
   const router = useRouter();
   const [profile, setProfile] = useState<RememberedProfile | null>(null);
   const [latestOrder, setLatestOrder] = useState<LatestOrder | null>(null);
+  const [memberAuthenticated, setMemberAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(Date.now());
   const [favorites, setFavorites] = useState<SavedPreset[]>([]);
@@ -107,7 +109,14 @@ export default function SmartHomePanel({ round }: { round: RoundInfo }) {
         if (!group || !member) throw new Error('ไม่พบข้อมูลผู้ใช้เดิม');
 
         setProfile({ groupId, memberId, groupName: group.name, memberName: member.name });
-        const orders = await getMemberOrders(memberId, round?.id);
+        const authenticatedMember = await getAuthenticatedMember();
+        if (authenticatedMember?.id !== memberId) {
+          setMemberAuthenticated(false);
+          setLoading(false);
+          return;
+        }
+        setMemberAuthenticated(true);
+        const orders = await getMemberOrders(round?.id);
         setLatestOrder((orders[0] as LatestOrder | undefined) || null);
       } catch {
         localStorage.removeItem('water_selectedGroupId');
@@ -122,7 +131,8 @@ export default function SmartHomePanel({ round }: { round: RoundInfo }) {
   useEffect(() => {
     if (!profile || !notificationsEnabled || notificationPermission !== 'granted') return;
     const refresh = async () => {
-      const orders = await getMemberOrders(profile.memberId, round?.id);
+      if (!memberAuthenticated) return;
+      const orders = await getMemberOrders(round?.id);
       const newest = (orders[0] as LatestOrder | undefined) || null;
       if (!newest) return;
       const statusKey = `water_last_order_status_${newest.id}`;
@@ -140,7 +150,7 @@ export default function SmartHomePanel({ round }: { round: RoundInfo }) {
     refresh().catch(() => undefined);
     const timer = window.setInterval(() => refresh().catch(() => undefined), 60_000);
     return () => window.clearInterval(timer);
-  }, [notificationPermission, notificationsEnabled, profile, round?.id]);
+  }, [memberAuthenticated, notificationPermission, notificationsEnabled, profile, round?.id]);
 
   const countdown = useMemo(() => formatCountdown(round?.endDate || null, now), [round?.endDate, now]);
   const currentStatusIndex = latestOrder ? statusIndex(latestOrder.status) : 0;
@@ -197,12 +207,14 @@ export default function SmartHomePanel({ round }: { round: RoundInfo }) {
     if (enabled) new Notification('เปิดการแจ้งเตือนแล้ว', { body: 'ระบบจะแจ้งเมื่อสถานะออเดอร์ของคุณเปลี่ยนแปลง', icon: '/favicon.ico' });
   };
 
-  const forgetProfile = () => {
+  const forgetProfile = async () => {
+    await logoutMember();
     localStorage.removeItem('water_selectedGroupId');
     localStorage.removeItem('water_selectedMemberId');
     sessionStorage.removeItem('water_order_draft_v1');
     setProfile(null);
     setLatestOrder(null);
+    setMemberAuthenticated(false);
   };
 
   return (
@@ -252,7 +264,16 @@ export default function SmartHomePanel({ round }: { round: RoundInfo }) {
               </div>
             )}
 
-            {latestOrder ? (
+            {!memberAuthenticated ? (
+              <div className="text-center py-2">
+                <p className="small mb-2" style={{ color: 'var(--w-ink-muted)' }}>
+                  ยืนยัน PIN เพื่อดูสถานะและประวัติออเดอร์ของ {profile.memberName}
+                </p>
+                <Link href="/my-orders" className="app-btn-outline w-100" style={{ padding: '0.42rem 0.7rem', fontSize: '0.8rem' }}>
+                  ยืนยัน PIN เพื่อดูออเดอร์
+                </Link>
+              </div>
+            ) : latestOrder ? (
               <div>
                 <div className="d-flex justify-content-between align-items-baseline mb-1">
                   <span style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--w-ink-muted)' }}>

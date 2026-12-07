@@ -1,7 +1,9 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useState, useTransition } from 'react'
 import { createOrder } from '@/app/actions'
+import { getAuthenticatedMember } from '@/app/member-auth-actions'
+import MemberPinDialog from './MemberPinDialog'
 import styles from './OrderForm.module.css'
 
 type Product = {
@@ -30,6 +32,12 @@ export default function OrderForm({
     const [quantities, setQuantities] = useState<Record<number, number>>({})
     const [isPending, startTransition] = useTransition()
     const [message, setMessage] = useState('')
+    const [authenticatedMember, setAuthenticatedMember] = useState<{ id: number; name: string; groupId: number } | null>(null)
+    const [showPinDialog, setShowPinDialog] = useState(false)
+
+    useEffect(() => {
+        getAuthenticatedMember().then(setAuthenticatedMember)
+    }, [])
 
     const selectedGroup = groups.find(g => g.id === selectedGroupId)
 
@@ -39,10 +47,8 @@ export default function OrderForm({
         return sum + (qty * p.price)
     }, 0)
 
-    const handleSubmit = (e: React.FormEvent) => {
-        e.preventDefault()
+    const submitOrder = () => {
         if (!selectedMemberId || total === 0) return
-
         const items = products
             .filter(p => (quantities[p.id] || 0) > 0)
             .map(p => ({
@@ -69,6 +75,16 @@ export default function OrderForm({
         })
     }
 
+    const handleSubmit = (e: React.FormEvent) => {
+        e.preventDefault()
+        if (!selectedMemberId || total === 0) return
+        if (authenticatedMember?.id !== selectedMemberId) {
+            setShowPinDialog(true)
+            return
+        }
+        submitOrder()
+    }
+
     const updateQuantity = (productId: number, delta: number) => {
         setQuantities(prev => {
             const current = prev[productId] || 0
@@ -78,6 +94,7 @@ export default function OrderForm({
     }
 
     return (
+        <>
         <form onSubmit={handleSubmit} className={styles.container}>
             <h2>สั่งซื้อสินค้า</h2>
             {message && <div className={styles.message}>{message}</div>}
@@ -142,5 +159,17 @@ export default function OrderForm({
                 </button>
             </div>
         </form>
+        {showPinDialog && selectedMemberId && (
+            <MemberPinDialog
+                memberId={selectedMemberId}
+                memberName={selectedGroup?.members.find(member => member.id === selectedMemberId)?.name || 'สมาชิก'}
+                onAuthenticated={(member) => {
+                    setAuthenticatedMember(member)
+                    submitOrder()
+                }}
+                onClose={() => setShowPinDialog(false)}
+            />
+        )}
+        </>
     )
 }

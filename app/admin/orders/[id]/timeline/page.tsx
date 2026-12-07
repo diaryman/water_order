@@ -12,7 +12,7 @@ interface TimelinePageProps {
 export default function OrderTimelinePage({ params }: TimelinePageProps) {
   const [paramsData, setParamsData] = useState<{ id: string } | null>(null);
   const [history, setHistory] = useState<any[]>([]);
-  const [order, setOrder] = useState<any>(null);
+  const [currentStatus, setCurrentStatus] = useState<string>('PENDING');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,13 +41,12 @@ export default function OrderTimelinePage({ params }: TimelinePageProps) {
       const historyResult = await getOrderStatusHistory(orderId);
       if (historyResult.success) {
         setHistory(historyResult.data);
+        setCurrentStatus(historyResult.currentStatus || 'PENDING');
       } else {
         setError(historyResult.error || 'Failed to load timeline');
         setHistory([]);
       }
 
-      // TODO: Fetch order details to display current status
-      // For now, we'll just show the timeline
     } catch (err) {
       console.error('Error loading timeline:', err);
       setError('Failed to load timeline');
@@ -94,7 +93,7 @@ export default function OrderTimelinePage({ params }: TimelinePageProps) {
             <OrderTimeline
               history={history}
               orderId={Number(paramsData.id)}
-              currentStatus="COMPLETED" // TODO: Get from order details
+              currentStatus={currentStatus}
             />
           )}
         </div>

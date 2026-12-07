@@ -3,11 +3,13 @@ import { getTheme } from '@/app/admin/actions';
 import { getPromptPayConfig } from '@/app/actions';
 import Link from 'next/link';
 import PaymentClient from './PaymentClient';
+import { getMemberSession } from '@/lib/auth';
 
 export default async function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
+    const member = await getMemberSession();
     const [order, theme, promptPayConfig] = await Promise.all([
-        getOrder(Number(id)),
+        member ? getOrder(Number(id)) : Promise.resolve(null),
         getTheme(),
         getPromptPayConfig(),
     ]);
@@ -17,7 +19,9 @@ export default async function PaymentPage({ params }: { params: Promise<{ id: st
             <div data-theme={theme} className="theme-page">
                 <div className="container py-5 text-center" style={{ maxWidth: '500px' }}>
                     <div style={{ fontSize: '3rem', marginBottom: '1rem' }}>❌</div>
-                    <h4 style={{ color: 'var(--t-heading)' }}>ไม่พบคำสั่งซื้อ</h4>
+                    <h4 style={{ color: 'var(--t-heading)' }}>
+                        {member ? 'ไม่พบคำสั่งซื้อหรือไม่มีสิทธิ์เข้าถึง' : 'กรุณายืนยันตัวตนสมาชิกก่อน'}
+                    </h4>
                     <Link href="/my-orders" className="theme-btn d-inline-flex mt-3">กลับรายการออเดอร์</Link>
                 </div>
             </div>

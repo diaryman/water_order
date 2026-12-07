@@ -3,7 +3,7 @@
 import { getCurrentRound, getSummary, getGroups, getProducts, getPaymentMethods, createOrder } from '@/app/actions';
 import { uploadSlip } from '@/app/admin/actions';
 import { getServerAiSettings } from '@/lib/ai-settings';
-import { signSlipVerification } from '@/lib/auth';
+import { requireMemberSession, signSlipVerification } from '@/lib/auth';
 import { extractSlipQrInfo, type SlipQrInfo } from '@/lib/slip-qr';
 import prisma from '@/lib/prisma';
 import sharp from 'sharp';
@@ -637,6 +637,7 @@ export async function inspectSlipWithoutUpload(imageBuffer: Buffer, expectedTota
 // Verify slip only (without creating order)
 export async function chatbotVerifySlip(formData: FormData, expectedTotal: number) {
     try {
+        await requireMemberSession();
         const file = formData.get('file') as File;
         if (!file) return { success: false, error: 'ไม่พบไฟล์สลิป' };
 
