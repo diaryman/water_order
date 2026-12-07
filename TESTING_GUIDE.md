@@ -1,278 +1,86 @@
-# Phase 3 Testing Guide - Quick Reference
+# คู่มือทดสอบ
 
-## Quick Start
-The application is running on **http://localhost:3001**
+## 1. เตรียมเครื่อง
 
----
+ต้องใช้ Node.js 20 ขึ้นไป, npm, `.env` ที่มี `DATABASE_URL` และฐานข้อมูล SQLite ที่ apply migrations แล้ว ดูขั้นตอนใน [คู่มือติดตั้ง](./DEPLOYMENT.md)
 
-## What Changed in Phase 3
+## 2. ตรวจสอบอัตโนมัติ
 
-### ✅ Form Validation Feedback
-Users now get clear guidance about what's required before proceeding:
-- **Step 2**: Empty cart message + disabled button with helpful text
-- **Step 3**: Step-by-step instructions + slip requirements message
-- **All forms**: Required field indicators (*) and helpful error messages
+รันจาก root ของ repository:
 
-### ✅ Accessibility
-The system is now fully accessible:
-- Screen reader support with aria-labels
-- Keyboard navigation throughout
-- Better color contrast
-- Semantic HTML structure
-
-### ✅ Mobile Responsive
-Fixed layout issues and improved mobile experience:
-- Better fixed bottom bar on mobile
-- Responsive button layout
-- Touch-friendly interactive elements
-
----
-
-## Testing Scenarios
-
-### Scenario 1: Complete Order Successfully
-**Path**: Home → Order → Step 1-3-4
-
-1. Open http://localhost:3001
-2. Click "สั่งซื้อน้ำดื่ม"
-3. **Step 1**: Select group and member, click "ต่อไป"
-   - ✅ Verify: Required field messages appear if not selected
-4. **Step 2**: Add products, click "สรุปรายการ"
-   - ✅ Verify: Empty cart message shows initially
-   - ✅ Verify: Button disables when cart is empty
-   - ✅ Verify: Total updates as quantities change
-5. **Step 3**: Upload slip and confirm
-   - ✅ Verify: Step-by-step instructions display at top
-   - ✅ Verify: Empty slip message shows initially
-   - ✅ Verify: Verification results show (✅/⚠️/❌)
-6. **Step 4**: Success page
-   - ✅ Verify: Order details display correctly
-
----
-
-### Scenario 2: Test Form Validation
-**Path**: Home → Admin → Products/Payments/Members
-
-1. Open http://localhost:3001/admin/products
-2. Click "เพิ่มสินค้าใหม่"
-3. **Verify**:
-   - ✅ Required field indicators (*) appear
-   - ✅ Placeholder text provides examples
-   - ✅ Button disables if required fields empty
-   - ✅ Error message explains what's needed
-
----
-
-### Scenario 3: Test Accessibility
-**Using Keyboard Only**:
-1. Open http://localhost:3001/order
-2. Press **Tab** repeatedly to navigate through all elements
-3. **Verify**:
-   - ✅ All buttons and inputs are reachable via Tab
-   - ✅ Current focused element is visible
-   - ✅ Can submit form with Enter key
-   - ✅ Select fields work with Arrow keys
-
-**Using Screen Reader** (macOS VoiceOver):
-1. Press **Cmd + F5** to enable VoiceOver
-2. Navigate to http://localhost:3001/order
-3. **Verify**:
-   - ✅ Form labels are read correctly
-   - ✅ Required fields are announced
-   - ✅ Button disable reasons are explained
-   - ✅ Errors are announced with aria-live
-
----
-
-### Scenario 4: Test Mobile Responsive
-**Using Browser DevTools**:
-1. Open http://localhost:3001
-2. Press **F12** to open DevTools
-3. Click responsive design mode (Ctrl+Shift+M)
-4. Set to **iPhone SE (375px)**
-5. **Verify**:
-   - ✅ Text is readable without zooming
-   - ✅ Buttons are large enough to tap (min 44x44px)
-   - ✅ Fixed bottom bar doesn't overlap content
-   - ✅ Images load properly
-   - ✅ No horizontal scrolling
-
-**Test at different viewport sizes**:
-- [ ] Mobile (375px) - iPhone SE
-- [ ] Mobile (390px) - iPhone 12
-- [ ] Tablet (768px) - iPad
-- [ ] Laptop (1024px) - Desktop
-- [ ] Desktop (1440px) - Large screen
-
----
-
-### Scenario 5: Test Button Disable Messages
-**Order Page - Step 3 (Payment)**:
-1. Navigate to Step 3
-2. **Verify** button shows why disabled:
-   - ✅ "❌ กรุณาอัพโหลดสลิป" when no slip uploaded
-   - ✅ "❌ ผู้รับไม่ตรง" when recipient mismatch
-   - ✅ "❌ ยอดเงินไม่ตรง" when amount mismatch
-   - ✅ "⚠️ ยอดเงินยังไม่ครบ" when short paid
-3. Hover over disabled button
-4. **Verify**: Tooltip shows button disable reason
-
----
-
-### Scenario 6: Test Form Submission
-**Admin - Add Payment Method**:
-1. Go to http://localhost:3001/admin/payments
-2. Click "เพิ่มบัญชีใหม่"
-3. **Try submitting empty**:
-   - ✅ Verify: Button stays disabled
-   - ✅ Verify: No form submission occurs
-4. **Fill required fields**:
-   - ✅ Verify: Button enables
-   - ✅ Verify: Form submits successfully
-   - ✅ Verify: Success toast appears
-
----
-
-### Scenario 7: Test Slip Verification Feedback
-**Order Page - Step 3 (with valid slip)**:
-1. Upload a valid slip image
-2. **Verify** feedback displays:
-   - ✅ Green checkmark for correct recipient
-   - ✅ Green checkmark for correct amount
-   - ✅ Bank name displays
-   - ✅ Amount displays correctly
-   - ✅ Date/time displays
-   - ✅ Recipient name displays with verification status
-
-**With incorrect slip**:
-1. Upload slip with wrong recipient/amount
-2. **Verify**:
-   - ✅ Red X icon displays
-   - ✅ Error message explains mismatch
-   - ✅ Actual vs. expected amounts shown
-   - ✅ Button stays disabled
-
----
-
-## Common Issues & Solutions
-
-### Issue: Page doesn't load
-- **Solution**: Check if server is running: `ps aux | grep next`
-- **Restart**: Kill process and run `/opt/homebrew/bin/node node_modules/next/dist/bin/next dev`
-
-### Issue: Styles don't appear
-- **Solution**: Hard refresh browser: **Cmd+Shift+R** (Mac) or **Ctrl+Shift+R** (Windows)
-- **Clear cache**: Open DevTools → Network tab → Disable cache
-
-### Issue: Form not responding
-- **Solution**: Check browser console for errors: **F12** → Console tab
-- **Look for**: Red error messages
-- **Clear**: Reload page or clear localStorage
-
-### Issue: Slip upload not working
-- **Solution**: Verify file size < 5MB
-- **Try**: Different image format (PNG, JPG, JPEG)
-- **Check**: Browser console for upload errors
-
----
-
-## Performance Checklist
-
-- [ ] Page loads in < 2 seconds
-- [ ] No console errors when loading
-- [ ] Form inputs respond immediately
-- [ ] Button clicks are instant
-- [ ] Images load without broken icons
-- [ ] No memory leaks in DevTools
-- [ ] Network tab shows reasonable request sizes
-- [ ] Lighthouse score > 80
-
----
-
-## Browser Compatibility
-
-**Tested and Verified**:
-- ✅ Chrome 90+
-- ✅ Firefox 88+
-- ✅ Safari 14+
-- ✅ Edge 90+
-- ✅ Mobile Chrome
-- ✅ Mobile Safari
-
-**Known Limitations**:
-- ⚠️ IE 11: Not supported (uses ES6+ features)
-- ⚠️ Older Android browsers: May have styling issues
-
----
-
-## Accessibility Standards
-
-**Compliance Targets**:
-- [ ] WCAG 2.1 Level AA
-- [ ] All interactive elements keyboard accessible
-- [ ] Screen reader support
-- [ ] Color contrast ≥ 4.5:1 for text
-- [ ] Focus indicators visible
-- [ ] Form labels associated with inputs
-
----
-
-## Reporting Issues
-
-When testing, if you find issues:
-
-1. **Take a screenshot**
-2. **Note the steps** to reproduce
-3. **Check the browser console** for errors (F12)
-4. **Record the viewport size** (if mobile-related)
-5. **Include the user's action** that caused the issue
-
-**Example Issue Report**:
-```
-Title: Step 2 button doesn't disable when cart is empty
-Device: iPhone SE (375px)
-Steps:
-1. Navigate to order page
-2. Go to Step 2
-3. Don't add any products
-4. Try clicking "สรุปรายการ"
-Expected: Button should be disabled
-Actual: Button is enabled and allows proceeding
-Screenshot: [image]
-Console Errors: None
+```bash
+npx prisma validate
+npx prisma migrate status
+npm test
+npx tsc --noEmit
+npm run lint
+npm run build
 ```
 
----
+สิ่งที่แต่ละคำสั่งตรวจ:
 
-## Success Criteria
+- `prisma validate` — ความถูกต้องของ Prisma schema
+- `prisma migrate status` — สถานะ migration เทียบกับฐานข้อมูลที่ `DATABASE_URL` ชี้อยู่
+- `npm test` — tests ของ member PIN/session policy
+- `tsc --noEmit` — TypeScript ทั้งโครงการ
+- `npm run lint` — ESLint ใน `app/`, `lib/`, middleware และ Next config
+- `npm run build` — production build ของ Next.js
 
-Phase 3 is successful when:
-- ✅ All form validations display helpful messages
-- ✅ Every required field has * indicator
-- ✅ No user gets stuck due to unclear guidance
-- ✅ Mobile users can use the app effectively
-- ✅ Screen reader users can navigate fully
-- ✅ All buttons have visible disable reasons
-- ✅ No console errors in DevTools
-- ✅ Lighthouse accessibility score is 90+
+อย่ารัน production build พร้อม `next dev` ที่ใช้ `.next` directory เดียวกัน หากต้อง build ในเครื่องที่กำลังพัฒนา ให้หยุด dev server ก่อน
 
----
+## 3. Smoke test หลังเริ่มระบบ
 
-## Next Steps
+Development:
 
-After testing Phase 3:
-1. **Deploy to staging**: Test on actual devices
-2. **Get user feedback**: Have real users test
-3. **Fix issues**: Address any problems found
-4. **Monitor performance**: Watch for slow pages
-5. **Plan Phase 4**: Consider additional features
+```bash
+npm run dev
+```
 
----
+Docker:
 
-## Support
+```bash
+docker compose up -d
+docker compose logs -f app
+```
 
-For questions or issues:
-- Check this guide first
-- Review UX_IMPROVEMENTS_PHASE3.md for details
-- Check browser console (F12) for errors
-- Verify server is running on port 3001
+ตรวจด้วย browser:
+
+- `/` โหลดหน้าแรกได้
+- `/admin/login` แสดงหน้าเข้าสู่ระบบ
+- `/admin/members` ที่ยังไม่ login ต้องส่งกลับหน้า login
+- `/order` แสดงสถานะเปิด/ปิดรับรอบได้
+- หน้า `/my-orders` ไม่แสดงคำสั่งซื้อของสมาชิกอื่น
+
+## 4. ทดสอบ flow สมาชิกและคำสั่งซื้อ
+
+1. ผู้ดูแลสร้างกลุ่มงาน, สมาชิก, สินค้า, ช่องทางชำระเงิน และรอบสั่งซื้อ
+2. เปิดรับคำสั่งซื้อที่หน้า **รอบสั่งซื้อ**
+3. ออก PIN ตั้งต้นแบบรายบุคคลจากหน้าจัดการสมาชิก แล้วตรวจว่า code แสดงเพียงครั้งเดียวและตั้ง PIN ส่วนตัวได้
+4. เข้าสู่ระบบสมาชิกด้วย PIN ส่วนตัว แล้วสร้างคำสั่งซื้อ
+5. ตรวจว่าเซิร์ฟเวอร์ใช้ราคาในฐานข้อมูลและปฏิเสธคำสั่งซื้อเมื่อปิดรอบ
+6. ส่งสลิปและตรวจสถานะ `SLIP_REVIEW` หรือสถานะตามการตรวจสอบที่ตั้งค่าไว้
+7. ทดสอบสมาชิกยกเลิกได้เฉพาะออเดอร์ของตนเองและเฉพาะสถานะที่อนุญาต
+8. หลังผู้ดูแลยืนยันการชำระเงิน ให้ตรวจประวัติสถานะและดาวน์โหลดใบเสร็จของสมาชิกเจ้าของออเดอร์
+
+## 5. ทดสอบ PIN เริ่มต้นร่วมกัน
+
+ใช้เฉพาะฐานข้อมูลทดสอบ:
+
+1. เลือก **ตั้ง PIN เริ่มต้นร่วมกัน** ในหน้าจัดการสมาชิก
+2. ตรวจว่าต้องกรอก PIN 6 หลักและยอมรับคำเตือนก่อนยืนยัน
+3. ยืนยันว่าทุกบัญชีถูกกำหนดให้เปลี่ยน PIN และ session เก่าถูกปฏิเสธ
+4. เข้าสู่ระบบด้วย PIN ตั้งต้นแล้วตั้ง PIN ส่วนตัว
+5. ยืนยันว่าเข้าใช้งานได้หลังเปลี่ยน PIN และ PIN ตั้งต้นใช้ซ้ำกับบัญชีนั้นไม่ได้
+
+**อย่าทดสอบ bulk reset บน production โดยไม่ได้รับอนุมัติ:** การยืนยันจะเปลี่ยน PIN ของสมาชิกทุกคนทันที
+
+## 6. ทดสอบประกาศ
+
+1. เปิด **ผู้ดูแลระบบ → ตั้งค่า → ประกาศหน้าเว็บ**
+2. เปลี่ยนหัวข้อ/ข้อความแล้วเปิดประกาศ
+3. ตรวจแถบประกาศบนหน้าแรก, หน้าสั่งซื้อ และหน้าออเดอร์ของฉัน
+4. ปิดประกาศและตรวจว่าไม่แสดงต่อผู้ใช้
+
+## 7. รายงานปัญหา
+
+บันทึกหน้าที่พบ, ขั้นตอนทำซ้ำ, browser/ขนาดหน้าจอ, เวลาที่เกิด และข้อความ error จาก browser console หรือ `docker compose logs app` อย่าแนบ `.env`, รหัสผ่าน, PIN, API keys, ฐานข้อมูลหรือสลิปจริงลงใน issue สาธารณะ
