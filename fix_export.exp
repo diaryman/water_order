@@ -1,0 +1,27 @@
+#!/usr/bin/expect -f
+set timeout 60
+set password "nsureb62@librom51#"
+
+spawn ssh -o StrictHostKeyChecking=no ckan@10.10.10.75
+expect {
+    "*assword:*" { send "$password\r" }
+}
+
+expect "*$*"
+send "sudo su -\r"
+expect "*assword*"
+send "$password\r"
+
+# หา container ที่รัน Python
+expect "*#*"
+send "docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Ports}}'\r"
+expect "*#*"
+
+# หา export.py ใน containers ทั้งหมด
+send "for c in \$(docker ps -q); do echo \"=== \$(docker inspect --format '{{.Name}}' \$c) ===\"; docker exec \$c find /app -name 'export.py' 2>/dev/null; done\r"
+expect "*#*"
+
+send "exit\r"
+expect "*$*"
+send "exit\r"
+expect eof

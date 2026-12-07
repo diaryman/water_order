@@ -1,0 +1,55 @@
+#!/usr/bin/expect -f
+set timeout 600
+set password "nsureb62@librom51#"
+set PROJECT_DIR "/home/ckan/wateroder/water_order"
+
+# 1. บีบอัดไฟล์โปรเจกต์จากบน Mac (ข้ามโฟลเดอร์ขยะ/ไม่จำเป็นเพื่อให้ส่งไวที่สุด)
+spawn sh -c "tar -czf /tmp/water_update.tar.gz --exclude='node_modules' --exclude='.git' --exclude='.next' --exclude='prisma/dev.db*' -C /Users/teepakorn_s/Water2 ."
+expect eof
+
+# 2. ส่งไฟล์อัปเดตไปพักไว้ที่เซิร์ฟเวอร์ (ห้อง /tmp ข้ามสิทธิ์ทุกอย่างได้)
+spawn scp -o StrictHostKeyChecking=no /tmp/water_update.tar.gz ckan@10.10.10.75:/tmp/
+expect {
+    "*assword:*" { send "$password\r" }
+}
+expect eof
+
+# 3. ล็อกอินเข้า Server เพื่มคุมสิทธิ์ขั้นสูง
+spawn ssh -o StrictHostKeyChecking=no ckan@10.10.10.75
+expect {
+    "*assword:*" { send "$password\r" }
+}
+
+# แปลงเป็น Root (ผู้คุมสูงสุด)
+expect "*$*"
+send "sudo su -\r"
+expect "*assword*"
+send "$password\r"
+
+# 4. เข้าไปที่พิกัดโปรเจกต์จริงๆ ของเรา ละทำการ Backup Database ก่อน!
+expect "*#*"
+send "export PROJECT_DIR=$PROJECT_DIR\r"
+expect "*#*"
+send "cd \$PROJECT_DIR\r"
+expect "*#*"
+send "echo '\n=== กำลังสำรองฐานข้อมูล (Backup) ===\n'\r"
+send "cp prisma/dev.db prisma/dev.db.backup_\$(date +%Y%m%d_%H%M%S) 2>/dev/null || echo 'ยังไม่มีฐานข้อมูลให้ Backup'\r"
+
+# 5. แตกไฟล์อัปเดตล่าสุดลงไปทับ
+expect "*#*"
+send "echo '\n=== แตกไฟล์อัปเดตระบบ ===\n'\r"
+send "tar -xzf /tmp/water_update.tar.gz -C \$PROJECT_DIR\r"
+
+# 6. สั่ง Deploy ใหม่
+expect "*#*"
+send "echo '\n=== เริ่ม Deploy ระบบ ===\n'\r"
+send "chmod +x deploy.sh\r"
+expect "*#*"
+send "bash ./deploy.sh\r"
+
+# 7. กดออกแบบสวยๆ
+expect "*#*"
+send "exit\r"
+expect "*$*"
+send "exit\r"
+expect eof

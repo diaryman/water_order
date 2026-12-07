@@ -1,0 +1,12 @@
+#!/usr/bin/expect -f
+set timeout 180
+spawn ssh -o StrictHostKeyChecking=no ckan@10.10.10.75 "sudo find / -name 'dev.db' 2>/dev/null"
+expect "*assword:*"
+send "nsureb62@librom51#\r"
+expect {
+    "*assword*" {
+        send "nsureb62@librom51#\r"
+        exp_continue
+    }
+    eof
+}

@@ -1,13 +1,16 @@
 'use client';
 
-import { useState, useEffect, ChangeEvent } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
-import { getGroups, getMembers, getMemberOrders } from '../actions';
-// We likely need to format date, let's allow basic JS date toLocaleString for now
+import { useRouter } from 'next/navigation';
+import { getGroups, getMemberOrders, getCurrentRound, cancelMemberOrder } from '../actions';
+import { useToast } from '@/app/components/ToastProvider';
+import { ConfirmModal } from '@/app/components/ConfirmModal';
+import PickupPassModal from '@/app/components/PickupPassModal';
 
-// Types (Subset of what we need)
-type Group = { id: number; name: string };
 type Member = { id: number; name: string; groupId: number };
+type Group = { id: number; name: string; members: Member[] };
+type Round = { id: number; roundName: string; isAcceptingOrders: boolean };
 type Order = {
     id: number;
     createdAt: Date;
@@ -15,167 +18,374 @@ type Order = {
     status: string;
     items: {
         id: number;
+        productId: number;
         quantity: number;
         price: number;
-        product: { name: string; type: string };
+        product: { id: number; name: string; type: string };
     }[];
     round: { roundName: string } | null;
 };
 
-export default function MyOrdersPage() {
-    const [groups, setGroups] = useState<Group[]>([]);
-    const [members, setMembers] = useState<Member[]>([]);
-    const [orders, setOrders] = useState<Order[]>([]);
+const STATUS_CONFIG: Record<string, { label: string; bg: string; color: string; icon: string }> = {
+    PENDING:     { label: 'รอชำระ/รอตรวจ', bg: '#fef3c7', color: '#92400e', icon: 'bi-hourglass-split' },
+    SLIP_REVIEW: { label: 'รอตรวจสลิป',   bg: '#ffedd5', color: '#9a3412', icon: 'bi-image' },
+    PAID:        { label: 'ชำระแล้ว',     bg: '#dcfce7', color: '#14532d', icon: 'bi-check-circle' },
+    COMPLETED:   { label: 'รับของแล้ว',   bg: '#eff6ff', color: '#1d4ed8', icon: 'bi-check2-all' },
+    CANCELLED:   { label: 'ยกเลิก',       bg: '#fee2e2', color: '#991b1b', icon: 'bi-x-circle' },
+};
 
+export default function MyOrdersPage() {
+    const router = useRouter();
+    const { success, error } = useToast();
+    const [groups, setGroups] = useState<Group[]>([]);
+    const [orders, setOrders] = useState<Order[]>([]);
     const [selectedGroupId, setSelectedGroupId] = useState<number | ''>('');
     const [selectedMemberId, setSelectedMemberId] = useState<number | ''>('');
+    const [memberSearch, setMemberSearch] = useState('');
+    const [currentRound, setCurrentRound] = useState<Round | null>(null);
+    const [showAllRounds, setShowAllRounds] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
+    const [cancelOrderId, setCancelOrderId] = useState<number | null>(null);
+    const [pickupOrder, setPickupOrder] = useState<Order | null>(null);
 
-    // Load initial data
     useEffect(() => {
-        getGroups().then(setGroups);
-
-        // Remember Me: Load from localStorage
+        getGroups().then(g => setGroups(g as Group[]));
+        getCurrentRound().then(r => setCurrentRound(r as Round | null));
         const savedGroupId = localStorage.getItem('water_selectedGroupId');
         const savedMemberId = localStorage.getItem('water_selectedMemberId');
         if (savedGroupId) setSelectedGroupId(Number(savedGroupId));
         if (savedMemberId) setSelectedMemberId(Number(savedMemberId));
     }, []);
 
-    // Remember Me: Save to localStorage (Updating here too keeps it in sync)
     useEffect(() => {
         if (selectedGroupId) localStorage.setItem('water_selectedGroupId', String(selectedGroupId));
         if (selectedMemberId) localStorage.setItem('water_selectedMemberId', String(selectedMemberId));
     }, [selectedGroupId, selectedMemberId]);
 
-    // Fetch members on group change
-    useEffect(() => {
-        if (selectedGroupId) {
-            getMembers(Number(selectedGroupId)).then(setMembers);
-        } else {
-            setMembers([]);
-        }
-    }, [selectedGroupId]);
+    const allMembers = useMemo(
+        () => groups.flatMap(g => g.members.map(m => ({ ...m, groupName: g.name }))),
+        [groups]
+    );
 
-    // Fetch orders on member change
+    const visibleMembers = useMemo(() => {
+        const q = memberSearch.trim().toLowerCase();
+        return allMembers.filter(m => {
+            if (selectedGroupId && m.groupId !== Number(selectedGroupId)) return false;
+            if (q) return m.name.toLowerCase().includes(q) || m.groupName.toLowerCase().includes(q);
+            return true;
+        });
+    }, [allMembers, selectedGroupId, memberSearch]);
+
+    const selectedMember = useMemo(
+        () => allMembers.find(m => m.id === Number(selectedMemberId)),
+        [allMembers, selectedMemberId]
+    );
+
+    const refreshOrders = async () => {
+        if (!selectedMemberId) return;
+        setIsLoading(true);
+        const roundId = !showAllRounds && currentRound ? currentRound.id : undefined;
+        try {
+            const data = await getMemberOrders(Number(selectedMemberId), roundId);
+            setOrders(data as Order[]);
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
     useEffect(() => {
         if (selectedMemberId) {
-            setIsLoading(true);
-            getMemberOrders(Number(selectedMemberId))
-                .then(setOrders)
-                .finally(() => setIsLoading(false));
+            refreshOrders();
         } else {
             setOrders([]);
         }
-    }, [selectedMemberId]);
+    }, [selectedMemberId, showAllRounds, currentRound]);
 
-    const getStatusBadge = (status: string) => {
-        switch (status) {
-            case 'PENDING': return <span className="badge bg-warning text-dark">รอตรวจสอบ</span>;
-            case 'PAID': return <span className="badge bg-info text-dark">ชำระแล้ว</span>;
-            case 'COMPLETED': return <span className="badge bg-success">เรียบร้อย</span>;
-            case 'CANCELLED': return <span className="badge bg-danger">ยกเลิก</span>;
-            default: return <span className="badge bg-secondary">{status}</span>;
+    const handleReorder = (order: Order) => {
+        if (!currentRound || !currentRound.isAcceptingOrders) {
+            error('ขออภัย ขณะนี้ปิดรับออเดอร์แล้ว');
+            return;
+        }
+        const newCart: { [key: number]: number } = {};
+        order.items.forEach(it => {
+            const pId = it.productId || it.product?.id;
+            if (pId) newCart[pId] = (newCart[pId] || 0) + it.quantity;
+        });
+
+        sessionStorage.setItem(
+            'water_order_draft_v1',
+            JSON.stringify({
+                step: 1,
+                selectedGroupId: Number(selectedGroupId),
+                selectedMemberId: Number(selectedMemberId),
+                cart: newCart,
+                uploadedSlips: [],
+                savedAt: Date.now(),
+            })
+        );
+        router.push('/order');
+    };
+
+    const confirmCancelOrder = async () => {
+        if (!selectedMemberId || !cancelOrderId) return;
+        try {
+            await cancelMemberOrder(cancelOrderId, Number(selectedMemberId));
+            success('ยกเลิกคำสั่งซื้อเรียบร้อยแล้ว');
+            setCancelOrderId(null);
+            await refreshOrders();
+        } catch (err: any) {
+            error(err?.message || 'ไม่สามารถยกเลิกคำสั่งซื้อได้');
+            setCancelOrderId(null);
         }
     };
 
     return (
-        <div className="container py-5">
-            <div className="text-center mb-5">
-                <h1 className="fw-bold text-primary mb-2">ประวัติการสั่งซื้อ</h1>
-                <p className="text-muted">ตรวจสอบสถานะและประวัติการสั่งซื้อของคุณ</p>
+        <div className="container py-4" style={{ maxWidth: '760px' }}>
+            <div className="mb-4">
+                <h1 style={{ fontWeight: 700, fontSize: '1.5rem', color: 'var(--t-heading)', marginBottom: '4px' }}>
+                    รายการคำสั่งซื้อของฉัน
+                </h1>
+                <p style={{ color: 'var(--t-muted)', fontSize: '0.88rem', margin: 0 }}>
+                    ตรวจสอบสถานะ ชำระเงินย้อนหลัง ดาวน์โหลดใบเสร็จ และสั่งซ้ำได้ทันที
+                </p>
             </div>
 
-            <div className="row justify-content-center mb-5">
-                <div className="col-md-8">
-                    <div className="card card-custom p-4 border-0 shadow-sm bg-white">
-                        <h5 className="mb-3 fw-bold">เลือกบัญชีผู้ใช้</h5>
-                        <div className="row g-3">
-                            <div className="col-md-6">
-                                <label className="form-label small text-muted">กลุ่มงาน/สำนัก</label>
-                                <select
-                                    className="form-select"
-                                    value={selectedGroupId}
-                                    onChange={(e: ChangeEvent<HTMLSelectElement>) => {
-                                        setSelectedGroupId(Number(e.target.value));
-                                        setSelectedMemberId('');
-                                    }}
-                                >
-                                    <option value="">-- เลือกกลุ่มงาน --</option>
-                                    {groups.map(g => (
-                                        <option key={g.id} value={g.id}>{g.name}</option>
-                                    ))}
-                                </select>
-                            </div>
-                            <div className="col-md-6">
-                                <label className="form-label small text-muted">ชื่อสมาชิก</label>
-                                <select
-                                    className="form-select"
-                                    value={selectedMemberId}
-                                    onChange={(e: ChangeEvent<HTMLSelectElement>) => setSelectedMemberId(Number(e.target.value))}
-                                    disabled={!selectedGroupId}
-                                >
-                                    <option value="">-- เลือกชื่อของคุณ --</option>
-                                    {members.map(m => (
-                                        <option key={m.id} value={m.id}>{m.name}</option>
-                                    ))}
-                                </select>
-                            </div>
+            {/* Member Selector */}
+            <div className="my-orders-filter-card">
+                <div className="d-flex justify-content-between align-items-center mb-3">
+                    <span className="fw-bold small" style={{ color: 'var(--t-heading)' }}>
+                        <i className="bi bi-person-circle text-primary me-1"></i>ระบุตัวตนผู้สั่งซื้อ
+                    </span>
+                    {selectedMember && (
+                        <button
+                            type="button"
+                            className="btn btn-sm btn-link p-0 text-decoration-none"
+                            onClick={() => {
+                                setSelectedMemberId('');
+                                setSelectedGroupId('');
+                                localStorage.removeItem('water_selectedMemberId');
+                                localStorage.removeItem('water_selectedGroupId');
+                            }}
+                        >
+                            ล้างการเลือก
+                        </button>
+                    )}
+                </div>
+
+                <div className="row g-2">
+                    <div className="col-md-5">
+                        <label htmlFor="myOrdersGroup" className="form-label small text-muted fw-semibold mb-1">กลุ่มงาน / สำนัก</label>
+                        <select
+                            id="myOrdersGroup"
+                            className="form-select form-select-sm"
+                            value={selectedGroupId}
+                            onChange={(e) => {
+                                setSelectedGroupId(e.target.value ? Number(e.target.value) : '');
+                                setSelectedMemberId('');
+                            }}
+                        >
+                            <option value="">ทุกกลุ่มงาน</option>
+                            {groups.map(g => (
+                                <option key={g.id} value={g.id}>{g.name}</option>
+                            ))}
+                        </select>
+                    </div>
+                    <div className="col-md-7">
+                        <label htmlFor="myOrdersMember" className="form-label small text-muted fw-semibold mb-1">ค้นหาหรือเลือกชื่อ</label>
+                        <div className="d-flex gap-2">
+                            <input
+                                type="search"
+                                className="form-control form-control-sm"
+                                placeholder="พิมพ์ชื่อ..."
+                                value={memberSearch}
+                                onChange={(e) => setMemberSearch(e.target.value)}
+                                aria-label="ค้นหาชื่อสมาชิก"
+                            />
+                            <select
+                                id="myOrdersMember"
+                                className="form-select form-select-sm"
+                                value={selectedMemberId}
+                                onChange={(e) => {
+                                    const mId = e.target.value ? Number(e.target.value) : '';
+                                    setSelectedMemberId(mId);
+                                    const m = allMembers.find(x => x.id === mId);
+                                    if (m) setSelectedGroupId(m.groupId);
+                                }}
+                            >
+                                <option value="">— เลือกชื่อ —</option>
+                                {visibleMembers.map(m => (
+                                    <option key={m.id} value={m.id}>{m.name}</option>
+                                ))}
+                            </select>
                         </div>
                     </div>
                 </div>
+
+                {selectedMember && (
+                    <div className="mt-3 d-flex align-items-center justify-content-between flex-wrap gap-2 pt-3 border-top">
+                        <div className="small fw-semibold" style={{ color: 'var(--w-ink)' }}>
+                            <i className="bi bi-person-check me-1" style={{ color: 'var(--w-accent)' }}></i>
+                            {selectedMember.name} <span style={{ color: 'var(--w-ink-muted)', fontWeight: 400 }}>({selectedMember.groupName})</span>
+                        </div>
+                        <div className="app-segmented" role="group">
+                            <button
+                                type="button"
+                                onClick={() => setShowAllRounds(false)}
+                                className={!showAllRounds ? 'is-active' : ''}
+                            >
+                                {currentRound ? currentRound.roundName : 'รอบปัจจุบัน'}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setShowAllRounds(true)}
+                                className={showAllRounds ? 'is-active' : ''}
+                            >
+                                ประวัติทั้งหมด
+                            </button>
+                        </div>
+                    </div>
+                )}
             </div>
 
-            {selectedMemberId && (
-                <div className="row justify-content-center">
-                    <div className="col-md-8">
-                        {isLoading ? (
-                            <div className="text-center py-5">
-                                <div className="spinner-border text-primary" role="status">
-                                    <span className="visually-hidden">Loading...</span>
-                                </div>
-                            </div>
-                        ) : orders.length > 0 ? (
-                            <div className="d-flex flex-column gap-3">
-                                {orders.map(order => (
-                                    <div key={order.id} className="card card-custom border-0 shadow-sm p-3">
-                                        <div className="d-flex justify-content-between align-items-center mb-2 border-bottom pb-2">
-                                            <div>
-                                                <span className="fw-bold me-2">#{order.id}</span>
-                                                <span className="text-muted small">{new Date(order.createdAt).toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-                                            </div>
-                                            <div>{getStatusBadge(order.status)}</div>
+            {/* Orders List */}
+            {selectedMemberId ? (
+                isLoading ? (
+                    <div className="text-center py-5">
+                        <div className="spinner-border spinner-border-sm text-primary me-2"></div>
+                        <span className="small text-muted">กำลังโหลดข้อมูล...</span>
+                    </div>
+                ) : orders.length === 0 ? (
+                    <div className="text-center py-5">
+                        <i className="bi bi-inbox fs-1 text-muted d-block mb-2"></i>
+                        <div className="text-muted">
+                            {!showAllRounds && currentRound
+                                ? `ยังไม่มีออเดอร์ในรอบ "${currentRound.roundName}"`
+                                : 'ยังไม่มีประวัติการสั่งซื้อ'}
+                        </div>
+                        <div className="mt-3 d-flex justify-content-center gap-2">
+                            {!showAllRounds && (
+                                <button type="button" onClick={() => setShowAllRounds(true)} className="btn btn-sm btn-outline-primary">
+                                    ดูประวัติทั้งหมด
+                                </button>
+                            )}
+                            {currentRound?.isAcceptingOrders && (
+                                <Link href="/order" className="btn btn-sm btn-primary">
+                                    <i className="bi bi-cart-plus me-1"></i>สั่งซื้อทันที
+                                </Link>
+                            )}
+                        </div>
+                    </div>
+                ) : (
+                    <div className="d-flex flex-column gap-3">
+                        {orders.map(order => {
+                            const st = STATUS_CONFIG[order.status] || STATUS_CONFIG.PENDING;
+                            const canCancel = order.status === 'PENDING' || order.status === 'SLIP_REVIEW';
+                            return (
+                                <div key={order.id} className="my-order-card">
+                                    <div className="my-order-header">
+                                        <div className="d-flex align-items-center gap-2">
+                                            <span className="fw-bold" style={{ fontSize: '0.9rem', color: 'var(--t-heading)' }}>
+                                                ออเดอร์ #{order.id}
+                                            </span>
+                                            {order.round && (
+                                                <span className="badge bg-light text-secondary border" style={{ fontSize: '0.7rem' }}>
+                                                    {order.round.roundName}
+                                                </span>
+                                            )}
                                         </div>
-                                        <div className="mb-2">
+                                        <span style={{
+                                            background: st.bg, color: st.color,
+                                            borderRadius: '6px', padding: '2px 8px',
+                                            fontSize: '0.72rem', fontWeight: 600,
+                                            display: 'inline-flex', alignItems: 'center', gap: '4px',
+                                        }}>
+                                            <i className={`bi ${st.icon}`}></i> {st.label}
+                                        </span>
+                                    </div>
+
+                                    <div className="my-order-body">
+                                        <div className="mb-3">
                                             {order.items.map(item => (
-                                                <div key={item.id} className="d-flex justify-content-between small text-muted">
-                                                    <span>{item.product.name} x {item.quantity}</span>
-                                                    <span>{item.price * item.quantity} บาท</span>
+                                                <div key={item.id} className="d-flex justify-content-between py-1 border-bottom border-dashed small">
+                                                    <span>{item.product.name} <span className="text-muted">×{item.quantity}</span></span>
+                                                    <span className="tabular-nums fw-semibold">฿{(item.price * item.quantity).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                                                 </div>
                                             ))}
                                         </div>
-                                        <div className="d-flex justify-content-between align-items-center pt-2 border-top">
-                                            <span className="small text-muted">รอบส่ง: {order.round?.roundName || '-'}</span>
-                                            <span className="fw-bold text-primary">ยอดรวม {order.total} บาท</span>
+
+                                        <div className="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                                            <span className="small text-muted">
+                                                <i className="bi bi-clock me-1"></i>
+                                                {new Date(order.createdAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })} น.
+                                            </span>
+                                            <div className="d-flex align-items-center gap-2 flex-wrap">
+                                                {canCancel && (
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-sm btn-outline-danger"
+                                                        onClick={() => setCancelOrderId(order.id)}
+                                                    >
+                                                        ยกเลิก
+                                                    </button>
+                                                )}
+                                                {(order.status === 'PENDING' || order.status === 'SLIP_REVIEW') && (
+                                                    <Link href={`/order/${order.id}/pay`} className="app-btn-ink" style={{ padding: '0.32rem 0.72rem', fontSize: '0.78rem' }}>
+                                                        <i className="bi bi-qr-code-scan"></i>
+                                                        {order.status === 'PENDING' ? 'สแกนจ่าย / แนบสลิป' : 'ดูการชำระ'}
+                                                    </Link>
+                                                )}
+                                                {(order.status === 'PAID' || order.status === 'COMPLETED') && (
+                                                    <>
+                                                        <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => setPickupOrder(order)}>
+                                                            <i className="bi bi-qr-code me-1"></i>บัตรรับน้ำ
+                                                        </button>
+                                                        <Link href={`/receipt/${order.id}`} target="_blank" className="btn btn-sm btn-outline-primary">
+                                                            <i className="bi bi-file-earmark-text me-1"></i>ใบเสร็จ
+                                                        </Link>
+                                                    </>
+                                                )}
+                                                {currentRound?.isAcceptingOrders && (
+                                                    <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => handleReorder(order)}>
+                                                        <i className="bi bi-arrow-repeat me-1"></i>สั่งซ้ำ
+                                                    </button>
+                                                )}
+                                                <span className="tabular-nums fw-bold fs-5 text-primary ms-1">
+                                                    ฿{order.total.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                                                </span>
+                                            </div>
                                         </div>
                                     </div>
-                                ))}
-                            </div>
-                        ) : (
-                            <div className="text-center py-5 text-muted">
-                                <i className="bi bi-basket display-4 d-block mb-3 opacity-50"></i>
-                                <p>ไม่พบประวัติการสั่งซื้อ</p>
-                            </div>
-                        )}
+                                </div>
+                            );
+                        })}
                     </div>
+                )
+            ) : (
+                <div className="text-center py-5 text-muted">
+                    <i className="bi bi-person-badge fs-1 d-block mb-2" style={{ opacity: 0.45 }}></i>
+                    <div className="small">กรุณาเลือกกลุ่มงานหรือค้นหาชื่อสมาชิกด้านบนเพื่อดูรายการสั่งซื้อ</div>
                 </div>
             )}
 
-            <div className="text-center mt-5">
-                <Link href="/" className="btn btn-outline-primary rounded-pill px-4">
-                    <i className="bi bi-house me-2"></i> กลับหน้าหลัก
-                </Link>
-            </div>
+            <ConfirmModal
+                isOpen={cancelOrderId !== null}
+                title="ยืนยันการยกเลิกคำสั่งซื้อ"
+                message={`คุณต้องการยกเลิกคำสั่งซื้อ #${cancelOrderId} ใช่หรือไม่?`}
+                confirmText="ยกเลิกคำสั่งซื้อ"
+                cancelText="กลับ"
+                isDangerous={true}
+                onConfirm={confirmCancelOrder}
+                onCancel={() => setCancelOrderId(null)}
+            />
+
+            {pickupOrder && selectedMember && (
+                <PickupPassModal
+                    order={pickupOrder}
+                    memberName={selectedMember.name}
+                    groupName={selectedMember.groupName}
+                    onClose={() => setPickupOrder(null)}
+                />
+            )}
         </div>
     );
 }

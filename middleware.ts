@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import { jwtVerify } from 'jose'
 
-const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET || 'default-secret-key-change-this-in-prod')
+const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET || 'water2-dev-fallback-secret-change-in-production')
 
 export async function middleware(request: NextRequest) {
     // Check if accessing admin routes

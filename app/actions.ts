@@ -3,6 +3,7 @@
 import prisma from '@/lib/prisma'
 import { revalidatePath } from 'next/cache'
 import { CreateOrderSchema } from '@/lib/schemas';
+import { requireAdmin, recordAuditLog, verifySlipVerification } from '@/lib/auth';
 
 export async function getGroups() {
     return await prisma.group.findMany({
@@ -28,6 +29,57 @@ export async function getPaymentMethods() {
     })
 }
 
+export async function getPromptPayConfig() {
+    const settings = await prisma.siteSetting.findMany({
+        where: {
+            key: { in: ['promptpay_id', 'promptpay_account_name'] }
+        }
+    });
+    const map = Object.fromEntries(settings.map(s => [s.key, s.value]));
+    return {
+        promptpayId: map['promptpay_id'] || '1340390001991',
+        accountName: map['promptpay_account_name'] || 'นายฑีภากรณ์ สำเภา'
+    };
+}
+
+export async function cancelMemberOrder(orderId: number, memberId: number) {
+    const order = await prisma.order.findUnique({
+        where: { id: orderId }
+    });
+
+    if (!order) {
+        throw new Error('ไม่พบคำสั่งซื้อ');
+    }
+
+    if (order.memberId !== memberId) {
+        throw new Error('ไม่มีสิทธิ์ยกเลิกคำสั่งซื้อนี้');
+    }
+
+    if (order.status !== 'PENDING' && order.status !== 'SLIP_REVIEW') {
+        throw new Error('สามารถยกเลิกได้เฉพาะออเดอร์ที่ยังไม่ได้ยืนยันชำระเงินเท่านั้น');
+    }
+
+    await prisma.$transaction(async (tx) => {
+        await tx.order.update({
+            where: { id: orderId },
+            data: { status: 'CANCELLED' }
+        });
+
+        await tx.orderStatusHistory.create({
+            data: {
+                orderId,
+                fromStatus: order.status,
+                toStatus: 'CANCELLED',
+                reason: 'ยกเลิกโดยผู้สั่งซื้อ'
+            }
+        });
+    });
+
+    revalidatePath('/my-orders');
+    revalidatePath('/');
+    return { success: true };
+}
+
 
 export async function getRounds() {
     return await prisma.orderRound.findMany({
@@ -35,48 +87,94 @@ export async function getRounds() {
     })
 }
 
-export async function createRound(name: string) {
-    // Optional: de-activate other rounds if we want only one active at a time
-    // For now, just create
+export async function createRound(name: string, endDate?: string) {
+    const admin = await requireAdmin();
+    const cleanName = name.trim();
+    if (!cleanName) throw new Error('กรุณากรอกชื่อรอบการสั่งซื้อ');
+
     const round = await prisma.orderRound.create({
         data: {
-            roundName: name,
-            isActive: true, // Make it the active round by default?
-            isAcceptingOrders: false, // Start closed
-            startDate: new Date()
+            roundName: cleanName,
+            isActive: true,
+            isAcceptingOrders: false,
+            startDate: new Date(),
+            endDate: endDate ? new Date(endDate) : null,
         }
     })
+    await recordAuditLog('CREATE_ROUND', `Round: ${cleanName}`, admin);
     revalidatePath('/admin/rounds')
+    revalidatePath('/')
     return round
 }
 
 export async function toggleRoundStatus(id: number, isAcceptingOrders: boolean) {
-    const round = await prisma.orderRound.update({
-        where: { id },
-        data: { isAcceptingOrders }
-    })
+    const admin = await requireAdmin();
+    if (isAcceptingOrders) {
+        await prisma.$transaction([
+            prisma.orderRound.updateMany({
+                where: { id: { not: id } },
+                data: { isActive: false, isAcceptingOrders: false }
+            }),
+            prisma.orderRound.update({
+                where: { id },
+                data: { isActive: true, isAcceptingOrders: true }
+            })
+        ]);
+    } else {
+        await prisma.orderRound.update({
+            where: { id },
+            data: { isAcceptingOrders: false }
+        })
+    }
+    await recordAuditLog('TOGGLE_ROUND_STATUS', `RoundId: ${id}, Open: ${isAcceptingOrders}`, admin);
     revalidatePath('/admin/rounds')
-    revalidatePath('/') // affects homepage
-    return round
+    revalidatePath('/')
+    revalidatePath('/order')
+    return await prisma.orderRound.findUnique({ where: { id } })
 }
 
 export async function updateRoundName(id: number, roundName: string) {
+    const admin = await requireAdmin();
+    const cleanName = roundName.trim();
+    if (!cleanName) throw new Error('กรุณากรอกชื่อรอบการสั่งซื้อ');
     const round = await prisma.orderRound.update({
         where: { id },
-        data: { roundName }
+        data: { roundName: cleanName }
     })
+    await recordAuditLog('UPDATE_ROUND_NAME', `RoundId: ${id}, Name: ${cleanName}`, admin);
+    revalidatePath('/admin/rounds')
+    revalidatePath('/')
+    return round
+}
+
+export async function updateRoundSchedule(id: number, endDate: string | null) {
+    const admin = await requireAdmin();
+    const round = await prisma.orderRound.update({
+        where: { id },
+        data: { endDate: endDate ? new Date(endDate) : null }
+    })
+    await recordAuditLog('UPDATE_ROUND_SCHEDULE', `RoundId: ${id}, EndDate: ${endDate || 'none'}`, admin);
     revalidatePath('/admin/rounds')
     revalidatePath('/')
     return round
 }
 
 export async function getCurrentRound() {
-    // Assuming "Active" means the one relevant for display
-    // We could find the latest one
-    return await prisma.orderRound.findFirst({
+    const round = await prisma.orderRound.findFirst({
         where: { isActive: true },
         orderBy: { createdAt: 'desc' }
-    })
+    });
+
+    if (round && round.isAcceptingOrders && round.endDate && new Date(round.endDate) < new Date()) {
+        // อัปเดตปิดรับออเดอร์อัตโนมัติเมื่อเลยกำหนดเวลา
+        await prisma.orderRound.update({
+            where: { id: round.id },
+            data: { isAcceptingOrders: false }
+        });
+        round.isAcceptingOrders = false;
+    }
+
+    return round;
 }
 
 export async function createOrder(data: {
@@ -85,7 +183,7 @@ export async function createOrder(data: {
     total: number,
     slipUrl?: string,
     status?: string,
-    slips?: { url: string, bank: string, amount: number, date: string, time: string }[]
+    slips?: { url: string, bank: string, amount: number, date: string, time: string, verifyToken?: string, transRef?: string | null, qrHash?: string | null }[]
 }) {
     // Validate Input
     const validation = CreateOrderSchema.safeParse(data);
@@ -99,87 +197,209 @@ export async function createOrder(data: {
         throw new Error("ขณะนี้ปิดรับออเดอร์แล้ว")
     }
 
-    const transferSummary = data.slips
-        ? data.slips.map((s: any) => `${s.bank} (${s.amount}฿ ${s.date} ${s.time})`).join(' | ')
-        : undefined;
-
-    let finalStatus = data.status || 'PENDING';
-    const totalPaidFromSlips = data.slips ? data.slips.reduce((sum: number, s: any) => sum + Number(s.amount || 0), 0) : 0;
-
-    // Auto-approve if paid amount covers the order
-    if (totalPaidFromSlips >= data.total) { // Accept if equal or overpaid
-        finalStatus = 'PAID';
+    const member = await prisma.member.findUnique({ where: { id: data.memberId } });
+    if (!member) {
+        throw new Error('ไม่พบสมาชิกที่เลือก');
     }
 
-    const order = await prisma.order.create({
-        data: {
-            memberId: data.memberId,
-            roundId: activeRound.id,
-            total: data.total,
-            status: finalStatus,
-            slipUrl: data.slipUrl,
-            transferInfo: transferSummary,
-            items: {
-                create: data.items.map(item => ({
-                    productId: item.productId,
-                    quantity: item.quantity,
-                    price: item.price
-                }))
+    // คำนวณราคาจากฐานข้อมูลเสมอ ไม่ใช้ price/total จาก Browser
+    const productIds = [...new Set(data.items.map(item => item.productId))];
+    const products = await prisma.product.findMany({
+        where: { id: { in: productIds }, isAvailable: true },
+    });
+    if (products.length !== productIds.length) {
+        throw new Error('มีสินค้าที่ปิดขายหรือไม่พบในระบบ กรุณารีเฟรชแล้วลองใหม่');
+    }
+    const productMap = new Map(products.map(product => [product.id, product]));
+    const normalizedItems = data.items.map(item => {
+        if (item.quantity > 100) throw new Error('สั่งสินค้าได้ไม่เกิน 100 แพ็คต่อรายการ');
+        const product = productMap.get(item.productId);
+        if (!product) throw new Error('ไม่พบสินค้าที่เลือก');
+        return { productId: product.id, quantity: item.quantity, price: product.price };
+    });
+    const serverTotal = normalizedItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+
+    // ตรวจสอบสลิปซ้ำกับออเดอร์อื่นที่ยังไม่ถูกยกเลิก (เช็คทั้ง URL, transRef และ qrHash)
+    const slipUrlsToCheck = (data.slips || []).map(s => s.url).filter(Boolean);
+    const transRefsToCheck = (data.slips || []).map(s => s.transRef).filter((v): v is string => Boolean(v));
+    const qrHashesToCheck = (data.slips || []).map(s => s.qrHash).filter((v): v is string => Boolean(v));
+    const dupOr: any[] = [];
+    if (slipUrlsToCheck.length > 0) dupOr.push({ url: { in: slipUrlsToCheck } });
+    if (transRefsToCheck.length > 0) dupOr.push({ transRef: { in: transRefsToCheck } });
+    if (qrHashesToCheck.length > 0) dupOr.push({ qrHash: { in: qrHashesToCheck } });
+
+    if (dupOr.length > 0) {
+        const duplicateSlip = await prisma.slipRecord.findFirst({
+            where: {
+                OR: dupOr,
+                order: { status: { not: 'CANCELLED' } },
             },
-            slips: data.slips ? {
-                create: data.slips.map((s: any) => ({
-                    url: s.url,
-                    bank: s.bank,
-                    amount: s.amount,
-                    date: s.date,
-                    time: s.time
-                }))
-            } : undefined
+        });
+        if (duplicateSlip) {
+            throw new Error(`สลิปนี้ถูกใช้งานในออเดอร์ #${duplicateSlip.orderId} แล้ว กรุณาอัปโหลดสลิปใหม่`);
         }
-    })
+    }
+
+    // ตัดสินสถานะจากลายเซ็น HMAC ของผล AI ฝั่ง Server เท่านั้น
+    let finalStatus = 'PENDING';
+    if (data.slips && data.slips.length > 0) {
+        const urls = data.slips.map(s => s.url).filter(Boolean);
+        const transRefs = data.slips.map(s => s.transRef).filter((v): v is string => Boolean(v));
+        const qrHashes = data.slips.map(s => s.qrHash).filter((v): v is string => Boolean(v));
+        if (new Set(urls).size !== urls.length || new Set(transRefs).size !== transRefs.length || new Set(qrHashes).size !== qrHashes.length) {
+            throw new Error('ไม่สามารถใช้สลิปหรือรหัสธุรกรรมซ้ำในคำสั่งซื้อเดียวกันได้');
+        }
+        let verifiedTotal = 0;
+        let allVerified = process.env.AUTO_APPROVE_SLIPS === 'true';
+        for (const slip of data.slips) {
+            if (!slip.verifyToken) {
+                allVerified = false;
+                break;
+            }
+            const verified = verifySlipVerification(slip.verifyToken);
+            if (!verified || verified.slipUrl !== slip.url || !verified.isCorrectRecipient || Math.abs(verified.expectedTotal - serverTotal) >= 0.01) {
+                allVerified = false;
+                break;
+            }
+            verifiedTotal += verified.amount;
+        }
+        if (allVerified && verifiedTotal >= serverTotal - 0.01) {
+            finalStatus = 'PAID';
+        } else {
+            finalStatus = 'SLIP_REVIEW';
+        }
+    }
+
+    const transferSummary = data.slips && data.slips.length > 0
+        ? data.slips.map((s) => `${s.bank} (${s.amount}฿ ${s.date} ${s.time})`).join(' | ')
+        : undefined;
+
+    const order = await prisma.$transaction(async (tx) => {
+        const created = await tx.order.create({
+            data: {
+                memberId: data.memberId,
+                roundId: activeRound.id,
+                total: serverTotal,
+                status: finalStatus,
+                slipUrl: data.slipUrl,
+                transferInfo: transferSummary,
+                items: {
+                    create: normalizedItems.map(item => ({
+                        productId: item.productId,
+                        quantity: item.quantity,
+                        price: item.price
+                    }))
+                },
+                slips: data.slips ? {
+                    create: data.slips.map((s) => ({
+                        url: s.url,
+                        bank: s.bank,
+                        amount: s.amount,
+                        date: s.date,
+                        time: s.time,
+                        transRef: s.transRef || null,
+                        qrHash: s.qrHash || null,
+                    }))
+                } : undefined
+            },
+            include: {
+                member: true
+            }
+        });
+
+        await tx.orderStatusHistory.create({
+            data: {
+                orderId: created.id,
+                fromStatus: 'NEW',
+                toStatus: finalStatus,
+                reason: finalStatus === 'PAID'
+                    ? 'ระบบ AI ตรวจสอบสลิปผ่านอัตโนมัติ'
+                    : finalStatus === 'SLIP_REVIEW'
+                    ? 'แนบสลิปแล้ว รอแอดมินตรวจสอบ'
+                    : 'สร้างคำสั่งซื้อใหม่'
+            }
+        });
+
+        return created;
+    });
+
+    // Create notification for admins about new order
+    try {
+        const allAdmins = await prisma.admin.findMany({ select: { id: true } });
+        const memberName = order.member.name;
+        const itemCount = normalizedItems.length;
+
+        await Promise.all(
+            allAdmins.map(admin =>
+                prisma.notification.create({
+                    data: {
+                        type: finalStatus === 'SLIP_REVIEW' ? 'SLIP_UPLOADED' : 'ORDER_CREATED',
+                        adminId: admin.id,
+                        orderId: order.id,
+                        title: finalStatus === 'PAID'
+                            ? `ชำระเงินอัตโนมัติ: ${memberName}`
+                            : finalStatus === 'SLIP_REVIEW'
+                            ? `สลิปรอตรวจสอบ: ${memberName}`
+                            : `ออเดอร์ใหม่จาก ${memberName}`,
+                        message: `${itemCount} รายการ · ยอดรวม ฿${serverTotal.toFixed(2)}`,
+                    }
+                })
+            )
+        );
+    } catch (error) {
+        console.error('[createOrder] Error creating notifications:', error);
+    }
+
     revalidatePath('/') // Update homepage summary
+    revalidatePath('/admin/orders')
+    revalidatePath('/admin/dashboard')
     return order
 }
 
 export async function getSummary(roundId?: number) {
+    // ถ้าไม่ส่ง roundId มา ดึง round ล่าสุดแค่ครั้งเดียว
     let targetRoundId = roundId;
 
     if (!targetRoundId) {
-        const activeRound = await getCurrentRound();
-        if (activeRound) {
-            targetRoundId = activeRound.id;
-        } else {
-            // Fallback: finding the very last round created
-            const lastRound = await prisma.orderRound.findFirst({ orderBy: { createdAt: 'desc' } });
-            if (lastRound) targetRoundId = lastRound.id;
-        }
+        const lastRound = await prisma.orderRound.findFirst({ orderBy: { createdAt: 'desc' } });
+        if (lastRound) targetRoundId = lastRound.id;
     }
 
     if (!targetRoundId) {
-        return { orders: [], totalSmall: 0, totalLarge: 0, totalPrice: 0 };
+        return { orders: [], totalSmall: 0, totalLarge: 0, totalPrice: 0, topBuyers: [] };
     }
 
-    const orders = await prisma.order.findMany({
-        where: {
-            roundId: targetRoundId
-        },
-        include: {
-            member: {
-                include: { group: true }
+    const [orders, rankingOrders] = await Promise.all([
+        prisma.order.findMany({
+            where: { roundId: targetRoundId },
+            include: {
+                member: { include: { group: true } },
+                items: { include: { product: true } }
             },
-            items: {
-                include: { product: true }
+            orderBy: { createdAt: 'desc' }
+        }),
+        prisma.order.findMany({
+            where: { status: { not: 'CANCELLED' } },
+            select: {
+                total: true,
+                member: {
+                    select: {
+                        id: true,
+                        name: true,
+                        group: { select: { name: true } }
+                    }
+                },
+                items: { select: { quantity: true } }
             }
-        },
-        orderBy: { createdAt: 'desc' }
-    })
+        })
+    ])
 
-    // Calculate stats
     let totalSmall = 0
     let totalLarge = 0
     let totalPrice = 0
 
     orders.forEach(order => {
+        if (order.status === 'CANCELLED') return
         totalPrice += order.total
         order.items.forEach(item => {
             if (item.product.type === 'SMALL') totalSmall += item.quantity
@@ -187,19 +407,103 @@ export async function getSummary(roundId?: number) {
         })
     })
 
-    return { orders, totalSmall, totalLarge, totalPrice }
+    const buyers = new Map<number, {
+        memberId: number;
+        name: string;
+        groupName: string;
+        totalQuantity: number;
+        totalAmount: number;
+        orderCount: number;
+    }>()
+
+    rankingOrders.forEach(order => {
+        const current = buyers.get(order.member.id) || {
+            memberId: order.member.id,
+            name: order.member.name,
+            groupName: order.member.group?.name || 'ไม่ระบุหน่วยงาน',
+            totalQuantity: 0,
+            totalAmount: 0,
+            orderCount: 0,
+        }
+
+        current.totalQuantity += order.items.reduce((sum, item) => sum + item.quantity, 0)
+        current.totalAmount += order.total
+        current.orderCount += 1
+        buyers.set(order.member.id, current)
+    })
+
+    const topBuyers = Array.from(buyers.values())
+        .sort((a, b) =>
+            b.totalQuantity - a.totalQuantity ||
+            b.totalAmount - a.totalAmount ||
+            a.name.localeCompare(b.name, 'th')
+        )
+        .slice(0, 5)
+
+    return { orders, totalSmall, totalLarge, totalPrice, topBuyers }
 }
 
-export async function getMemberOrders(memberId: number) {
+export async function getMemberOrders(memberId: number, roundId?: number) {
+    const where: any = { memberId }
+    if (roundId) where.roundId = roundId
+
     return await prisma.order.findMany({
-        where: { memberId },
+        where,
         include: {
-            items: {
-                include: { product: true }
-            },
+            items: { include: { product: true } },
             round: true
         },
         orderBy: { createdAt: 'desc' },
-        take: 20 // Limit to last 20 orders
+        take: 50
+    })
+}
+
+export async function getRoundSummaries() {
+    const rounds = await prisma.orderRound.findMany({
+        orderBy: { createdAt: 'desc' },
+        include: {
+            orders: {
+                include: { items: { include: { product: true } } }
+            }
+        }
+    })
+
+    return rounds.map(round => {
+        let revenue = 0
+        let totalSmall = 0
+        let totalLarge = 0
+        let paidCount = 0
+        let pendingCount = 0
+        let completedCount = 0
+        let activeOrderCount = 0
+
+        round.orders.forEach(order => {
+            if (order.status === 'CANCELLED') return
+            activeOrderCount++
+            revenue += order.total
+            if (order.status === 'COMPLETED') completedCount++
+            else if (order.status === 'PAID') paidCount++
+            else pendingCount++
+            order.items.forEach(item => {
+                if (item.product.type === 'SMALL') totalSmall += item.quantity
+                if (item.product.type === 'LARGE') totalLarge += item.quantity
+            })
+        })
+
+        return {
+            id: round.id,
+            roundName: round.roundName,
+            isAcceptingOrders: round.isAcceptingOrders,
+            isActive: round.isActive,
+            createdAt: round.createdAt,
+            endDate: round.endDate,
+            orderCount: activeOrderCount,
+            revenue,
+            totalSmall,
+            totalLarge,
+            paidCount,
+            pendingCount,
+            completedCount,
+        }
     })
 }

@@ -55,19 +55,21 @@ model OrderRound {
 }
 
 model Order {
-  id           Int          @id @default(autoincrement())
-  memberId     Int
-  member       Member       @relation(fields: [memberId], references: [id])
-  roundId      Int?
-  round        OrderRound?  @relation(fields: [roundId], references: [id])
-  total        Float
-  status       String       // "PENDING", "PAID", "COMPLETED"
-  slipUrl      String?      // Keeps for back-compat or quick access
-  transferInfo String?      // Summary like "KBank, 20/02/2024, 15:30"
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
-  items        OrderItem[]
-  slips        SlipRecord[]
+  id              Int          @id @default(autoincrement())
+  memberId        Int
+  member          Member       @relation(fields: [memberId], references: [id])
+  roundId         Int?
+  round           OrderRound?  @relation(fields: [roundId], references: [id])
+  total           Float
+  status          String       // "PENDING", "PAID", "COMPLETED"
+  slipUrl         String?      // Keeps for back-compat or quick access
+  transferInfo    String?      // Summary like "KBank, 20/02/2024, 15:30"
+  notifications   Notification[]
+  statusHistory   OrderStatusHistory[]
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  items           OrderItem[]
+  slips           SlipRecord[]
 }
 
 model SlipRecord {
@@ -79,7 +81,12 @@ model SlipRecord {
   amount    Float?
   date      String?
   time      String?
+  transRef  String?
+  qrHash    String?
   createdAt DateTime @default(now())
+
+  @@index([transRef])
+  @@index([qrHash])
 }
 
 model OrderItem {
@@ -93,11 +100,14 @@ model OrderItem {
 }
 
 model Admin {
-  id           Int      @id @default(autoincrement())
-  username     String   @unique
-  passwordHash String
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                      Int      @id @default(autoincrement())
+  username                String   @unique
+  passwordHash            String
+  notifications           Notification[]
+  savedFilters            SavedFilter[]
+  statusHistoryChanges    OrderStatusHistory[]
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
 }
 
 model AuditLog {
@@ -112,4 +122,52 @@ model SiteSetting {
   key       String   @id
   value     String
   updatedAt DateTime @updatedAt
+}
+
+// Phase 4: Notification system
+model Notification {
+  id        Int      @id @default(autoincrement())
+  adminId   Int?
+  admin     Admin?   @relation(fields: [adminId], references: [id])
+  type      String   // "ORDER_CREATED", "SLIP_UPLOADED", "STATUS_CHANGED", "LOW_STOCK"
+  orderId   Int?
+  order     Order?   @relation(fields: [orderId], references: [id])
+  title     String   // e.g., "New Order from John"
+  message   String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  readAt    DateTime?
+
+  @@index([adminId])
+  @@index([orderId])
+  @@index([createdAt])
+}
+
+// Phase 4: Order status change history
+model OrderStatusHistory {
+  id              Int      @id @default(autoincrement())
+  orderId         Int
+  order           Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fromStatus      String
+  toStatus        String
+  changedBy       Int?     // adminId who made change
+  changedByAdmin  Admin?   @relation(fields: [changedBy], references: [id])
+  reason          String?  // admin notes
+  createdAt       DateTime @default(now())
+
+  @@index([orderId])
+  @@index([createdAt])
+}
+
+// Phase 4: Saved filter presets
+model SavedFilter {
+  id        Int      @id @default(autoincrement())
+  adminId   Int
+  admin     Admin    @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  name      String
+  filters   String   // JSON: {memberName, statuses[], dateFrom, dateTo, amountMin, amountMax}
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@unique([adminId, name])
 }

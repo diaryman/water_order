@@ -5,7 +5,7 @@
 }
 
 .form {
-    margin-bottom: 30px;
+    margin-bottom: 20px;
     display: flex;
     gap: 10px;
 }
@@ -30,10 +30,22 @@
     opacity: 0.7;
 }
 
+/* สรุปจำนวนรอบ */
+.summary {
+    font-size: 0.9em;
+    color: #666;
+    margin-bottom: 14px;
+    padding: 6px 12px;
+    background: #f5f7fa;
+    border-radius: 6px;
+    display: inline-block;
+}
+
 .list {
     display: flex;
     flex-direction: column;
-    gap: 15px;
+    gap: 12px;
+    min-height: 60px;
 }
 
 .item {
@@ -45,6 +57,11 @@
     border-radius: 8px;
     background: #fff;
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+    transition: box-shadow 0.2s;
+}
+
+.item:hover {
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08);
 }
 
 .info {
@@ -58,30 +75,113 @@
 }
 
 .date {
-    font-size: 0.9em;
-    color: #666;
+    font-size: 0.85em;
+    color: #888;
+    margin-top: 2px;
 }
 
 .actions {
     display: flex;
     align-items: center;
-    gap: 15px;
+    gap: 10px;
 }
 
 .active {
-    color: green;
-    font-weight: bold;
+    color: #16a34a;
+    font-weight: 600;
+    font-size: 0.9em;
 }
 
 .inactive {
-    color: red;
-    font-weight: bold;
+    color: #dc2626;
+    font-weight: 600;
+    font-size: 0.9em;
 }
 
 .toggleBtn {
-    padding: 8px 16px;
+    padding: 6px 14px;
     border: 1px solid #ddd;
     background: white;
     border-radius: 4px;
     cursor: pointer;
+    font-size: 0.9em;
+    transition: background 0.15s, border-color 0.15s;
+}
+
+.toggleBtn:hover:not(:disabled) {
+    background: #f0f4f8;
+    border-color: #bbb;
+}
+
+.deleteBtn {
+    padding: 6px 14px;
+    border: 1px solid #fca5a5;
+    background: #fff5f5;
+    color: #dc2626;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.9em;
+    transition: background 0.15s;
+}
+
+.deleteBtn:hover:not(:disabled) {
+    background: #fee2e2;
+}
+
+/* Empty state */
+.emptyState {
+    text-align: center;
+    color: #aaa;
+    padding: 40px;
+    border: 1px dashed #ddd;
+    border-radius: 8px;
+}
+
+/* Pagination */
+.pagination {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
+    margin-top: 24px;
+}
+
+.pageBtn {
+    min-width: 36px;
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid #ddd;
+    background: white;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 0.95em;
+    font-weight: 500;
+    color: #444;
+    transition: all 0.15s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.pageBtn:hover:not(:disabled) {
+    background: #f0f4f8;
+    border-color: #0070f3;
+    color: #0070f3;
+}
+
+.pageBtn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+.pageBtnActive {
+    background: #0070f3;
+    border-color: #0070f3;
+    color: white;
+    font-weight: 700;
+}
+
+.pageBtnActive:hover {
+    background: #005fd4 !important;
+    color: white !important;
 }

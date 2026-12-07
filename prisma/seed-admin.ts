@@ -11,7 +11,7 @@ async function main() {
     // Upsert admin user
     const admin = await prisma.admin.upsert({
         where: { username: 'admin' },
-        update: {},
+        update: { passwordHash: hashedPassword },
         create: {
             username: 'admin',
             passwordHash: hashedPassword,

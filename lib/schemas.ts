@@ -15,10 +15,19 @@ export const CreateMemberSchema = z.object({
 });
 
 export const CreateProductSchema = z.object({
-    name: z.string().min(1, 'กรุณากรอกชื่อสินค้า'),
+    name: z.string().trim().min(1, 'กรุณากรอกชื่อสินค้า'),
     price: z.number().min(0, 'ราคาต้องมากกว่าหรือเท่ากับ 0'),
     type: z.enum(['SMALL', 'LARGE'], { message: 'กรุณาเลือกประเภทสินค้า' }),
+    image: z.string().optional().nullable(),
     isAvailable: z.boolean().optional().default(true)
+});
+
+export const UpdateProductSchema = z.object({
+    name: z.string().trim().min(1, 'กรุณากรอกชื่อสินค้า'),
+    price: z.number().min(0, 'ราคาต้องมากกว่าหรือเท่ากับ 0'),
+    type: z.enum(['SMALL', 'LARGE'], { message: 'กรุณาเลือกประเภทสินค้า' }),
+    image: z.string().optional().nullable(),
+    isAvailable: z.boolean().optional(),
 });
 
 export const CreateRoundSchema = z.object({

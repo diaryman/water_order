@@ -1,19 +1,44 @@
-import { getTheme, getAiSettings } from '@/app/admin/actions';
-import ThemePicker from './ThemePicker';
-import AiSettingsForm from './AiSettings';
+import {
+    getTheme,
+    getSiteLayout,
+    getAiSettingsForAdmin,
+    getPromptPaySettings,
+    getOrgSettings,
+    getAdminAccounts,
+    getCurrentAdminId,
+} from '@/app/admin/actions';
+import SettingsTabs from './SettingsTabs';
 
 export const dynamic = 'force-dynamic';
 
 export default async function SettingsPage() {
-    const [currentTheme, aiSettings] = await Promise.all([
+    const [
+        currentTheme,
+        currentLayout,
+        aiSettings,
+        promptpaySettings,
+        orgSettings,
+        adminAccounts,
+        currentAdminId,
+    ] = await Promise.all([
         getTheme(),
-        getAiSettings(),
+        getSiteLayout(),
+        getAiSettingsForAdmin(),
+        getPromptPaySettings(),
+        getOrgSettings(),
+        getAdminAccounts(),
+        getCurrentAdminId(),
     ]);
+
     return (
-        <>
-            <ThemePicker currentTheme={currentTheme} />
-            <hr className="my-2" />
-            <AiSettingsForm current={aiSettings} />
-        </>
+        <SettingsTabs
+            currentTheme={currentTheme}
+            currentLayout={currentLayout}
+            aiSettings={aiSettings}
+            promptpaySettings={promptpaySettings}
+            orgSettings={orgSettings}
+            adminAccounts={adminAccounts}
+            currentAdminId={currentAdminId}
+        />
     );
 }

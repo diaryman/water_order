@@ -1,0 +1,26 @@
+#!/usr/bin/expect -f
+set timeout 60
+set password "nsureb62@librom51#"
+
+spawn ssh -o StrictHostKeyChecking=no ckan@10.10.10.75
+expect {
+    "*assword:*" { send "$password\r" }
+}
+
+expect "*$*"
+send "sudo su -\r"
+expect "*assword*"
+send "$password\r"
+
+expect "*#*"
+send "cd /home/ckan/wateroder/water_order\r"
+expect "*#*"
+send "echo '\n=== กำลังอัปเดตฐานข้อมูลเพื่อแก้ชื่อโมเดล AI ===\n'\r"
+send "docker compose exec -T app npm i -g sqlite3\r"
+expect "*#*"
+send "docker compose exec -T app bash -c \"sqlite3 prisma/dev.db \\\"UPDATE SiteSetting SET value = 'us.anthropic.claude-3-5-haiku-20241022-v1:0' WHERE key = 'bedrock_model_id';\\\"\"\r"
+expect "*#*"
+send "exit\r"
+expect "*$*"
+send "exit\r"
+expect eof

@@ -1,0 +1,33 @@
+#!/usr/bin/expect -f
+set timeout 60
+set password "nsureb62@librom51#"
+
+# 1. SSH เข้าไปก่อน
+spawn ssh -o StrictHostKeyChecking=no ckan@10.10.10.75
+expect {
+    "*assword:*" { send "$password\r" }
+    "yes/no" { send "yes\r"; exp_continue }
+}
+expect "*$*"
+
+# 2. ปลอมตัวเป็น Root (เพื่อทะลวงสิทธิ์)
+send "sudo su -\r"
+expect "*assword*"
+send "$password\r"
+
+# 3. ขอดูรายชื่อ Docker ที่รันอยู่ว่ามีแอพสั่งน้ำชื่ออะไร
+expect "*#*"
+send "echo '\n=== รายชื่อ Docker ที่รันอยู่ ===\n'\r"
+send "docker ps --format '{{.Names}}'\r"
+
+# 4. ค้นหาสถานที่ตั้งของโปรเจกต์ (หา docker-compose.yml ไม่ว่ามันจะซ่อนอยู่ไหน)
+expect "*#*"
+send "echo '\n=== โฟลเดอร์ที่รันโปรเจกต์ตั้งอยู่ที่ ===\n'\r"
+send "find /home /var /opt /root /srv -name 'docker-compose.yml' 2>/dev/null | grep -i 'water'\r"
+
+# 5. ออกจากระบบ
+expect "*#*"
+send "exit\r"
+expect "*$*"
+send "exit\r"
+expect eof

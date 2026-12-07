@@ -1,0 +1,24 @@
+#!/usr/bin/expect -f
+set timeout 60
+set password "nsureb62@librom51#"
+
+spawn ssh -o StrictHostKeyChecking=no ckan@10.10.10.75
+expect {
+    "*assword:*" { send "$password\r" }
+}
+
+expect "*$*"
+send "sudo su -\r"
+expect "*assword*"
+send "$password\r"
+
+expect "*#*"
+send "cd /home/ckan/wateroder/water_order\r"
+expect "*#*"
+send "echo '\n=== ยัดคำสั่งแก้ฐานข้อมูล ===\n'\r"
+send "docker compose exec -T app node -e \"const { PrismaClient } = require('@prisma/client'); const p = new PrismaClient(); p.siteSetting.update({ where: { key: 'bedrock_model_id' }, data: { value: 'us.anthropic.claude-3-5-haiku-20241022-v1:0' } }).then(() => console.log('✅ แก้ไขสำเร็จ!')).catch(e => console.error(e));\"\r"
+expect "*#*"
+send "exit\r"
+expect "*$*"
+send "exit\r"
+expect eof

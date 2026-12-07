@@ -1,21 +1,31 @@
-const rateLimit = new Map<string, { count: number, resetTime: number }>();
+const rateLimit = new Map<string, { count: number; resetTime: number }>();
+let lastCleanup = Date.now();
 
-export function checkRateLimit(ip: string, limit: number = 5, windowMs: number = 60000): boolean {
+function cleanupExpired(now: number) {
+    if (now - lastCleanup < 60_000 && rateLimit.size < 500) return;
+    lastCleanup = now;
+    for (const [key, value] of rateLimit.entries()) {
+        if (now > value.resetTime) {
+            rateLimit.delete(key);
+        }
+    }
+}
+
+export function checkRateLimit(key: string, limit: number = 10, windowMs: number = 60_000): boolean {
     const now = Date.now();
-    const record = rateLimit.get(ip);
+    cleanupExpired(now);
 
-    // Initial record or expired
+    const record = rateLimit.get(key);
+
     if (!record || now > record.resetTime) {
-        rateLimit.set(ip, { count: 1, resetTime: now + windowMs });
+        rateLimit.set(key, { count: 1, resetTime: now + windowMs });
         return true;
     }
 
-    // Checking limit
     if (record.count >= limit) {
         return false;
     }
 
-    // Increment
     record.count++;
     return true;
 }

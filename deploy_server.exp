@@ -1,0 +1,47 @@
+#!/usr/bin/expect -f
+set timeout 300
+set password "nsureb62@librom51#"
+
+# 1. SSH
+spawn ssh -o StrictHostKeyChecking=no ckan@10.10.10.75
+expect {
+    "*assword:*" { send "$password\r" }
+    "yes/no" { send "yes\r"; exp_continue }
+}
+expect "*$*"
+
+# 2. เป็น Root
+send "sudo su -\r"
+expect "*assword*"
+send "$password\r"
+
+# 3. เข้า Root Directory ของโปรเจกต์จริงๆ และปลดล็อค Git
+expect "*#*"
+send "cd /home/ckan\r"
+expect "*#*"
+send "git config --global --add safe.directory /home/ckan\r"
+
+# 4. จัดการ Backup
+expect "*#*"
+send "echo '\n=== เริ่มทำการ Backup ฐานข้อมูลลงไฟล์ ===\n'\r"
+send "cp prisma/dev.db prisma/dev.db.backup_\$(date +%s) 2>/dev/null || echo 'No DB to backup yet'\r"
+expect "*#*"
+send "git rev-parse HEAD > last_stable_commit.txt\r"
+
+# 5. ซิงค์โค้ดด้วย Git
+expect "*#*"
+send "echo '\n=== เริ่มดึง Source code และ Deploy ===\n'\r"
+send "git pull origin main\r"
+
+# 6. เพิ่มสิทธิ์ให้ deploy.sh และสั่งรัน
+expect "*#*"
+send "chmod +x deploy.sh\r"
+expect "*#*"
+send "bash ./deploy.sh\r"
+
+# 7. กดออก
+expect "*#*"
+send "exit\r"
+expect "*$*"
+send "exit\r"
+expect eof

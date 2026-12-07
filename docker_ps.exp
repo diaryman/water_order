@@ -1,0 +1,12 @@
+#!/usr/bin/expect -f
+set timeout 60
+spawn ssh -o StrictHostKeyChecking=no ckan@10.10.10.75 "sudo docker ps"
+expect "*assword:*"
+send "nsureb62@librom51#\r"
+expect {
+    "*assword for ckan:*" {
+        send "nsureb62@librom51#\r"
+        exp_continue
+    }
+    eof
+}

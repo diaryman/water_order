@@ -1,67 +1,59 @@
 'use server'
 
-import { cookies, headers } from 'next/headers'
+import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
+import { revalidatePath } from 'next/cache'
 import prisma from '@/lib/prisma'
 import bcrypt from 'bcryptjs'
-import { SignJWT, jwtVerify } from 'jose'
-import { LoginSchema, CreateGroupSchema, CreateMemberSchema, CreateProductSchema } from '@/lib/schemas';
-import { checkRateLimit } from '@/lib/ratelimit';
-const JWT_SECRET = new TextEncoder().encode(process.env.JWT_SECRET || 'default-secret-key-change-this-in-prod')
-const COOKIE_NAME = 'admin_session'
+import fs from 'fs'
+import path from 'path'
+import { randomUUID } from 'crypto'
+import sharp from 'sharp'
+import {
+    LoginSchema,
+    CreateGroupSchema,
+    CreateMemberSchema,
+    CreateProductSchema,
+    UpdateProductSchema,
+} from '@/lib/schemas'
+import { checkRateLimit } from '@/lib/ratelimit'
+import { AI_DEFAULTS, getServerAiSettings, type AiSettings } from '@/lib/ai-settings'
+import {
+    createAdminSessionCookie,
+    clearAdminSessionCookie,
+    getSessionAdmin,
+    requireAdmin,
+    recordAuditLog,
+} from '@/lib/auth'
 
-// Authentication
-export async function login(prevState: any, formData: FormData) {
+export type { AiSettings } from '@/lib/ai-settings'
+
+// --- Authentication ---
+export async function login(_prevState: any, formData: FormData) {
     const headerStore = await headers()
-    const ip = headerStore.get('x-forwarded-for') || 'unknown'
-    if (!checkRateLimit(ip)) {
+    const ip = headerStore.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+    if (!checkRateLimit(`login:${ip}`, 10, 60_000)) {
         return { error: 'ทำรายการถี่เกินไป กรุณารอสักครู่ (Rate Limit)' }
     }
-    const username = formData.get('username') as string // Changed from passcode to username
-    const password = formData.get('password') as string // Changed from passcode to password
+    const username = (formData.get('username') as string || '').trim()
+    const password = formData.get('password') as string || ''
 
-    const validation = LoginSchema.safeParse({ username, password });
+    const validation = LoginSchema.safeParse({ username, password })
     if (!validation.success) {
         return { error: validation.error.issues[0].message }
     }
 
     try {
-        const admin = await prisma.admin.findUnique({
-            where: { username }
-        })
-
+        const admin = await prisma.admin.findUnique({ where: { username } })
         if (!admin || !bcrypt.compareSync(password, admin.passwordHash)) {
+            await recordAuditLog('LOGIN_FAILED', `Failed login attempt for username: ${username}`)
             return { error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' }
         }
 
-        // Create JWT
-        const token = await new SignJWT({ id: admin.id, username: admin.username })
-            .setProtectedHeader({ alg: 'HS256' })
-            .setIssuedAt()
-            .setExpirationTime('24h')
-            .sign(JWT_SECRET)
-
-        const cookieStore = await cookies()
-        cookieStore.set(COOKIE_NAME, token, {
-            httpOnly: true,
-            secure: false, // Allow HTTP access (set to true if using HTTPS)
-            maxAge: 60 * 60 * 24,
-            path: '/',
-            sameSite: 'lax',
-        })
-        try {
-            await prisma.auditLog.create({
-                data: {
-                    action: 'LOGIN',
-                    details: `User: ${username}`,
-                    ip: ip
-                }
-            });
-        } catch (e) {
-            console.error("Audit Log Error:", e);
-        }
+        await createAdminSessionCookie({ id: admin.id, username: admin.username })
+        await recordAuditLog('LOGIN', `User: ${username}`, { id: admin.id, username: admin.username })
     } catch (error) {
-        console.error("Login error:", error)
+        console.error('Login error:', error)
         return { error: 'เกิดข้อผิดพลาดในการเข้าสู่ระบบ' }
     }
 
@@ -69,513 +61,840 @@ export async function login(prevState: any, formData: FormData) {
 }
 
 export async function logout() {
-    const cookieStore = await cookies()
-    cookieStore.delete(COOKIE_NAME)
+    const session = await getSessionAdmin()
+    if (session) {
+        await recordAuditLog('LOGOUT', `User logged out`, session)
+    }
+    await clearAdminSessionCookie()
     redirect('/admin/login')
 }
 
 export async function checkAuth() {
-    const cookieStore = await cookies()
-    const token = cookieStore.get(COOKIE_NAME)?.value
-
-    if (!token) return false
-
-    try {
-        const { payload } = await jwtVerify(token, JWT_SECRET)
-        return !!payload
-    } catch (err) {
-        return false
-    }
+    const session = await getSessionAdmin()
+    return !!session
 }
 
+export async function getCurrentAdminId(): Promise<number | null> {
+    const session = await getSessionAdmin()
+    return session?.id ?? null
+}
 
 // --- Groups & Members ---
 export async function getGroups() {
+    await requireAdmin()
     return await prisma.group.findMany({
-        include: { members: true },
-        orderBy: { name: 'asc' }
+        include: { members: { orderBy: { name: 'asc' } } },
+        orderBy: { name: 'asc' },
     })
 }
 
 export async function createGroup(name: string) {
-    const validation = CreateGroupSchema.safeParse({ name });
-    if (!validation.success) return { error: validation.error.issues[0].message };
-    const existing = await prisma.group.findFirst({
-        where: { name }
-    })
+    const admin = await requireAdmin()
+    const cleanName = name.trim()
+    const validation = CreateGroupSchema.safeParse({ name: cleanName })
+    if (!validation.success) return { error: validation.error.issues[0].message }
 
-    if (existing) {
-        return { error: 'ชื่อกลุ่มงานนี้มีอยู่แล้ว' }
-    }
+    const existing = await prisma.group.findFirst({ where: { name: cleanName } })
+    if (existing) return { error: 'ชื่อกลุ่มงานนี้มีอยู่แล้ว' }
 
-    await prisma.group.create({
-        data: { name }
-    })
-    try {
-        const headerStore = await headers()
-        const ip = headerStore.get('x-forwarded-for') || 'unknown'
-        await prisma.auditLog.create({
-            data: {
-                action: 'CREATE_GROUP',
-                details: `Name: ${name}`,
-                ip: ip
-            }
-        });
-    } catch (e) {
-        console.error("Audit Log Error:", e);
-    }
-
+    await prisma.group.create({ data: { name: cleanName } })
+    await recordAuditLog('CREATE_GROUP', `Name: ${cleanName}`, admin)
+    revalidatePath('/admin/members')
+    revalidatePath('/order')
     return { success: true }
 }
 
 export async function updateGroup(id: number, name: string) {
+    const admin = await requireAdmin()
+    const cleanName = name.trim()
+    if (!cleanName) return { error: 'กรุณากรอกชื่อกลุ่มงาน' }
+
     const existing = await prisma.group.findFirst({
-        where: { name, NOT: { id } }
+        where: { name: cleanName, NOT: { id } },
     })
+    if (existing) return { error: 'ชื่อกลุ่มงานนี้มีอยู่แล้ว' }
 
-    if (existing) {
-        return { error: 'ชื่อกลุ่มงานนี้มีอยู่แล้ว' }
-    }
-
-    await prisma.group.update({
-        where: { id },
-        data: { name }
-    })
-
+    await prisma.group.update({ where: { id }, data: { name: cleanName } })
+    await recordAuditLog('UPDATE_GROUP', `GroupId: ${id}, Name: ${cleanName}`, admin)
+    revalidatePath('/admin/members')
     return { success: true }
 }
 
 export async function deleteGroup(id: number) {
+    const admin = await requireAdmin()
     const group = await prisma.group.findUnique({
         where: { id },
-        include: {
-            members: {
-                include: { orders: true }
-            }
-        }
+        include: { members: { include: { orders: { select: { id: true } } } } },
     })
-
     if (!group) return { error: 'ไม่พบกลุ่มงาน' }
 
-    // Check if any member has orders
-    const hasOrders = group.members.some((m: any) => m.orders.length > 0)
-
+    const hasOrders = group.members.some((m) => m.orders.length > 0)
     if (hasOrders) {
-        return { error: `ไม่สามารถลบได้ เนื่องจากมีสมาชิกในกลุ่มนี้ที่มีประวัติการสั่งซื้อ` }
+        return { error: 'ไม่สามารถลบได้ เนื่องจากมีสมาชิกในกลุ่มนี้ที่มีประวัติการสั่งซื้อ' }
     }
 
-    // Delete members first (manually cascade)
-    await prisma.member.deleteMany({
-        where: { groupId: id }
-    })
-
-    // Delete group
-    await prisma.group.delete({
-        where: { id }
-    })
-
+    await prisma.$transaction([
+        prisma.member.deleteMany({ where: { groupId: id } }),
+        prisma.group.delete({ where: { id } }),
+    ])
+    await recordAuditLog('DELETE_GROUP', `GroupId: ${id}, Name: ${group.name}`, admin)
+    revalidatePath('/admin/members')
     return { success: true }
 }
 
 export async function createMember(name: string, groupId: number) {
-    const validation = CreateMemberSchema.safeParse({ name, groupId });
-    if (!validation.success) return { error: validation.error.issues[0].message };
-    // Check duplicates
-    const existing = await prisma.member.findFirst({
-        where: { name, groupId }
-    })
+    const admin = await requireAdmin()
+    const cleanName = name.trim()
+    const validation = CreateMemberSchema.safeParse({ name: cleanName, groupId })
+    if (!validation.success) return { error: validation.error.issues[0].message }
 
-    if (existing) {
-        return { error: 'มีรายชื่อนี้อยู่ในกลุ่มงานแล้ว' }
-    }
+    const existing = await prisma.member.findFirst({ where: { name: cleanName, groupId } })
+    if (existing) return { error: 'มีรายชื่อนี้อยู่ในกลุ่มงานแล้ว' }
 
-    await prisma.member.create({
-        data: { name, groupId }
-    })
-    try {
-        const headerStore = await headers()
-        const ip = headerStore.get('x-forwarded-for') || 'unknown'
-        await prisma.auditLog.create({
-            data: {
-                action: 'CREATE_MEMBER',
-                details: `Name: ${name}, GroupId: ${groupId}`,
-                ip: ip
-            }
-        });
-    } catch (e) {
-        console.error("Audit Log Error:", e);
-    }
-
+    await prisma.member.create({ data: { name: cleanName, groupId } })
+    await recordAuditLog('CREATE_MEMBER', `Name: ${cleanName}, GroupId: ${groupId}`, admin)
+    revalidatePath('/admin/members')
+    revalidatePath('/order')
     return { success: true }
 }
 
 export async function updateMember(id: number, name: string, groupId: number) {
-    // Check duplicates in target group (excluding self)
+    const admin = await requireAdmin()
+    const cleanName = name.trim()
+    if (!cleanName) return { error: 'กรุณากรอกชื่อสมาชิก' }
+
     const existing = await prisma.member.findFirst({
-        where: {
-            name,
-            groupId,
-            NOT: { id }
-        }
+        where: { name: cleanName, groupId, NOT: { id } },
     })
+    if (existing) return { error: 'มีรายชื่อนี้อยู่ในกลุ่มงานแล้ว' }
 
-    if (existing) {
-        return { error: 'มีรายชื่อนี้อยู่ในกลุ่มงานแล้ว' }
-    }
+    await prisma.member.update({ where: { id }, data: { name: cleanName, groupId } })
+    await recordAuditLog('UPDATE_MEMBER', `MemberId: ${id}, Name: ${cleanName}, GroupId: ${groupId}`, admin)
+    revalidatePath('/admin/members')
+    return { success: true }
+}
 
-    await prisma.member.update({
-        where: { id },
-        data: { name, groupId }
+export async function moveMembersToGroup(memberIds: number[], targetGroupId: number) {
+    const admin = await requireAdmin()
+    if (!memberIds.length) return { error: 'กรุณาเลือกสมาชิกอย่างน้อย 1 คน' }
+
+    await prisma.member.updateMany({
+        where: { id: { in: memberIds } },
+        data: { groupId: targetGroupId },
     })
-
+    await recordAuditLog('MOVE_MEMBERS', `Moved ${memberIds.length} member(s) to GroupId: ${targetGroupId}`, admin)
+    revalidatePath('/admin/members')
     return { success: true }
 }
 
 export async function deleteMember(id: number) {
+    const admin = await requireAdmin()
     try {
-        await prisma.member.delete({
-            where: { id }
-        })
+        const orderCount = await prisma.order.count({ where: { memberId: id } })
+        if (orderCount > 0) {
+            return { error: `ไม่สามารถลบได้ เนื่องจากมีประวัติการสั่งซื้อ (${orderCount} รายการ)` }
+        }
+        const member = await prisma.member.delete({ where: { id } })
+        await recordAuditLog('DELETE_MEMBER', `MemberId: ${id}, Name: ${member.name}`, admin)
+        revalidatePath('/admin/members')
         return { success: true }
     } catch (error) {
-        console.error("Delete Member Error:", error);
+        console.error('Delete Member Error:', error)
         return { error: 'ไม่สามารถลบได้ (อาจมีประวัติการสั่งซื้อ)' }
     }
 }
 
-export async function importMembersCSV(csvContent: string) {
-    // Remove BOM if exists
-    const cleanContent = csvContent.replace(/^\uFEFF/, '');
-    // Handle various line endings (Windows \r\n, Mac \r, Unix \n)
-    const lines = cleanContent.split(/\r\n|\n|\r/).filter(line => line.trim() !== '');
+function parseCsvLine(line: string): string[] {
+    const result: string[] = []
+    let current = ''
+    let inQuotes = false
+    for (let i = 0; i < line.length; i++) {
+        const char = line[i]
+        if (char === '"') {
+            if (inQuotes && line[i + 1] === '"') {
+                current += '"'
+                i++
+            } else {
+                inQuotes = !inQuotes
+            }
+        } else if (char === ',' && !inQuotes) {
+            result.push(current.trim())
+            current = ''
+        } else {
+            current += char
+        }
+    }
+    result.push(current.trim())
+    return result
+}
 
-    let count = 0;
-    let skipped = 0;
-    let errors: string[] = [];
+export async function importMembersCSV(csvContent: string) {
+    const admin = await requireAdmin()
+    const cleanContent = csvContent.replace(/^\uFEFF/, '')
+    const lines = cleanContent.split(/\r\n|\n|\r/).filter(line => line.trim() !== '')
+
+    let count = 0
+    let skipped = 0
+    const errors: string[] = []
 
     for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        // Handle potential commas in quoted fields (basic support)
-        // If not needed, simple split is fine, but let's stick to split(',') for now as name/group shouldn't have commas usually.
-        // If they do, we'd need a real CSV parser library.
-        const parts = line.split(',');
+        const parts = parseCsvLine(lines[i])
         if (parts.length < 2) {
-            skipped++;
-            continue;
+            skipped++
+            continue
         }
 
-        // Simple CSV: Name, GroupName
-        const name = parts[0].trim();
-        const groupName = parts[1].trim();
+        const name = parts[0].trim()
+        const groupName = parts[1].trim()
 
         if (!name || !groupName) {
-            skipped++;
-            continue;
+            skipped++
+            continue
         }
 
-        // Skip header
-        if (name === 'ชื่อ-สกุล' || name.toLowerCase() === 'name') {
-            continue; // Don't count header as skipped or success
+        if (name === 'ชื่อ-สกุล' || name === 'ชื่อ-นามสกุล' || name.toLowerCase() === 'name') {
+            continue
         }
 
         try {
-            let group = await prisma.group.findFirst({
-                where: { name: groupName }
-            });
-
+            let group = await prisma.group.findFirst({ where: { name: groupName } })
             if (!group) {
-                group = await prisma.group.create({
-                    data: { name: groupName }
-                });
+                group = await prisma.group.create({ data: { name: groupName } })
             }
 
-            // Check duplicate member
             const existing = await prisma.member.findFirst({
-                where: { name, groupId: group.id }
+                where: { name, groupId: group.id },
             })
 
             if (!existing) {
                 await prisma.member.create({
-                    data: {
-                        name,
-                        groupId: group.id
-                    }
-                });
-                count++;
+                    data: { name, groupId: group.id },
+                })
+                count++
             } else {
-                skipped++;
-                // Optional: errors.push(`บรรทัด ${i + 1}: รายชื่อซ้ำ (${name})`);
+                skipped++
             }
         } catch (error) {
-            console.error(error);
-            errors.push(`บรรทัด ${i + 1}: เกิดข้อผิดพลาด (${name})`);
+            console.error(error)
+            errors.push(`บรรทัด ${i + 1}: เกิดข้อผิดพลาด (${name})`)
         }
     }
 
-    return { success: true, count, skipped, errors };
+    await recordAuditLog('IMPORT_MEMBERS_CSV', `Added: ${count}, Skipped: ${skipped}`, admin)
+    revalidatePath('/admin/members')
+    return { success: true, count, skipped, errors }
 }
-
 
 // --- Products ---
 export async function getAdminProducts() {
-    return await prisma.product.findMany({
-        orderBy: { id: 'asc' }
-    });
+    await requireAdmin()
+    return await prisma.product.findMany({ orderBy: { id: 'asc' } })
 }
 
-export async function createProduct(name: string, price: number, type: string) {
-    // Note: type comes as string, Schema expects specific enum.
-    // We might need to cast or let Zod validate it.
-    const validation = CreateProductSchema.safeParse({ name, price, type: type as any });
-    if (!validation.success) return { error: validation.error.issues[0].message };
+export async function createProduct(name: string, price: number, type: string, image?: string | null) {
+    const admin = await requireAdmin()
+    const validation = CreateProductSchema.safeParse({ name, price, type: type as any, image })
+    if (!validation.success) return { error: validation.error.issues[0].message }
+
     await prisma.product.create({
-        data: { name, price, type, isAvailable: true }
+        data: {
+            name: validation.data.name,
+            price: validation.data.price,
+            type: validation.data.type,
+            image: validation.data.image || null,
+            isAvailable: true,
+        },
     })
-    try {
-        const headerStore = await headers()
-        const ip = headerStore.get('x-forwarded-for') || 'unknown'
-        await prisma.auditLog.create({
-            data: {
-                action: 'CREATE_PRODUCT',
-                details: `Name: ${name}, Price: ${price}`,
-                ip: ip
-            }
-        });
-    } catch (e) {
-        console.error("Audit Log Error:", e);
-    }
+    await recordAuditLog('CREATE_PRODUCT', `Name: ${validation.data.name}, Price: ${validation.data.price}`, admin)
+    revalidatePath('/admin/products')
+    revalidatePath('/order')
+    return { success: true }
+}
+
+export async function updateProduct(
+    id: number,
+    data: { name: string; price: number; type: string; image?: string | null; isAvailable: boolean }
+) {
+    const admin = await requireAdmin()
+    const validation = UpdateProductSchema.safeParse(data)
+    if (!validation.success) return { error: validation.error.issues[0].message }
+
+    await prisma.product.update({
+        where: { id },
+        data: {
+            name: validation.data.name,
+            price: validation.data.price,
+            type: validation.data.type,
+            image: validation.data.image !== undefined ? validation.data.image : undefined,
+            isAvailable: validation.data.isAvailable ?? true,
+        },
+    })
+    await recordAuditLog('UPDATE_PRODUCT', `ProductId: ${id}, Name: ${validation.data.name}, Price: ${validation.data.price}`, admin)
+    revalidatePath('/admin/products')
+    revalidatePath('/order')
     return { success: true }
 }
 
 export async function deleteProduct(id: number) {
+    const admin = await requireAdmin()
     try {
-        await prisma.product.delete({ where: { id } })
+        const product = await prisma.product.delete({ where: { id } })
+        await recordAuditLog('DELETE_PRODUCT', `ProductId: ${id}, Name: ${product.name}`, admin)
+        revalidatePath('/admin/products')
+        revalidatePath('/order')
         return { success: true }
-    } catch (err) {
-        return { error: 'ไม่สามารถลบได้ เนื่องจากมีประวัติการสั่งซื้อสินค้านี้' }
+    } catch {
+        return { error: 'ไม่สามารถลบได้ เนื่องจากมีประวัติการสั่งซื้อสินค้านี้ (แนะนำให้ปิดการขายแทน)' }
     }
 }
 
 export async function updateProductPrice(id: number, price: number) {
-    await prisma.product.update({
-        where: { id },
-        data: { price }
-    });
+    const admin = await requireAdmin()
+    if (!Number.isFinite(price) || price <= 0) throw new Error('ราคาต้องมากกว่า 0')
+    await prisma.product.update({ where: { id }, data: { price } })
+    await recordAuditLog('UPDATE_PRODUCT_PRICE', `ProductId: ${id}, Price: ${price}`, admin)
+    revalidatePath('/admin/products')
+    revalidatePath('/order')
 }
 
 export async function toggleProductAvailability(id: number, isAvailable: boolean) {
-    await prisma.product.update({
-        where: { id },
-        data: { isAvailable }
-    });
+    const admin = await requireAdmin()
+    await prisma.product.update({ where: { id }, data: { isAvailable } })
+    await recordAuditLog('TOGGLE_PRODUCT', `ProductId: ${id}, Available: ${isAvailable}`, admin)
+    revalidatePath('/admin/products')
+    revalidatePath('/order')
 }
 
 // --- Payment Methods ---
 export async function getAdminPaymentMethods() {
-    return await prisma.paymentMethod.findMany();
+    await requireAdmin()
+    return await prisma.paymentMethod.findMany({ orderBy: { id: 'asc' } })
 }
 
 export async function createPaymentMethod(bankName: string, accountName: string, accountNumber: string, qrCodeUrl?: string) {
+    const admin = await requireAdmin()
     await prisma.paymentMethod.create({
-        data: { bankName, accountName, accountNumber, qrCodeUrl, isActive: true }
+        data: { bankName: bankName.trim(), accountName: accountName.trim(), accountNumber: accountNumber.trim(), qrCodeUrl: qrCodeUrl || null, isActive: true },
     })
+    await recordAuditLog('CREATE_PAYMENT_METHOD', `Bank: ${bankName.trim()}`, admin)
+    revalidatePath('/admin/payments')
     return { success: true }
 }
 
 export async function updatePaymentMethod(id: number, bankName: string, accountName: string, accountNumber: string, qrCodeUrl?: string) {
+    const admin = await requireAdmin()
     await prisma.paymentMethod.update({
         where: { id },
-        data: { bankName, accountName, accountNumber, qrCodeUrl }
+        data: { bankName: bankName.trim(), accountName: accountName.trim(), accountNumber: accountNumber.trim(), qrCodeUrl: qrCodeUrl || null },
     })
+    await recordAuditLog('UPDATE_PAYMENT_METHOD', `Id: ${id}, Bank: ${bankName.trim()}`, admin)
+    revalidatePath('/admin/payments')
     return { success: true }
 }
 
-export async function deleteRound(id: number) {
-    try {
-        // Check if round has any orders
-        const orderCount = await prisma.order.count({
-            where: { roundId: id }
-        });
-
-        if (orderCount > 0) {
-            return { error: `ไม่สามารถลบรอบได้ เนื่องจากมี ${orderCount} รายการสั่งซื้อในรอบนี้` };
-        }
-
-        // Delete the round
-        await prisma.orderRound.delete({
-            where: { id }
-        });
-
-        return { success: true };
-    } catch (error) {
-        return { error: 'เกิดข้อผิดพลาดในการลบรอบ' };
-    }
-}
-
 export async function deletePaymentMethod(id: number) {
+    const admin = await requireAdmin()
     await prisma.paymentMethod.delete({ where: { id } })
+    await recordAuditLog('DELETE_PAYMENT_METHOD', `Id: ${id}`, admin)
+    revalidatePath('/admin/payments')
     return { success: true }
 }
 
 export async function togglePaymentMethod(id: number, isActive: boolean) {
-    await prisma.paymentMethod.update({
-        where: { id },
-        data: { isActive }
-    })
+    const admin = await requireAdmin()
+    await prisma.paymentMethod.update({ where: { id }, data: { isActive } })
+    await recordAuditLog('TOGGLE_PAYMENT_METHOD', `Id: ${id}, Active: ${isActive}`, admin)
+    revalidatePath('/admin/payments')
+}
+
+export async function deleteRound(id: number) {
+    const admin = await requireAdmin()
+    try {
+        const orderCount = await prisma.order.count({ where: { roundId: id } })
+        if (orderCount > 0) {
+            return { error: `ไม่สามารถลบรอบได้ เนื่องจากมี ${orderCount} รายการสั่งซื้อในรอบนี้` }
+        }
+        const round = await prisma.orderRound.delete({ where: { id } })
+        await recordAuditLog('DELETE_ROUND', `RoundId: ${id}, Name: ${round.roundName}`, admin)
+        revalidatePath('/admin/rounds')
+        return { success: true }
+    } catch {
+        return { error: 'เกิดข้อผิดพลาดในการลบรอบ' }
+    }
 }
 
 // --- Orders ---
 export async function getAdminOrders(roundId?: number) {
-    const whereClause: any = {};
+    await requireAdmin()
+    const whereClause: any = {}
     if (roundId && roundId > 0) {
-        whereClause.roundId = roundId;
+        whereClause.roundId = roundId
     }
 
     return await prisma.order.findMany({
         where: whereClause,
+        take: 1000,
         include: {
             member: { include: { group: true } },
             items: { include: { product: true } },
             round: true,
-            slips: { orderBy: { createdAt: 'desc' } }
+            slips: { orderBy: { createdAt: 'desc' } },
         },
-        orderBy: { createdAt: 'desc' }
-    });
+        orderBy: { createdAt: 'desc' },
+    })
 }
 
-export async function updateOrderStatus(id: number, status: string) {
-    await prisma.order.update({
-        where: { id },
-        data: { status }
-    })
-    try {
-        const headerStore = await headers()
-        const ip = headerStore.get('x-forwarded-for') || 'unknown'
-        await prisma.auditLog.create({
-            data: {
-                action: 'UPDATE_ORDER_STATUS',
-                details: `Order: ${id}, Status: ${status}`,
-                ip: ip
-            }
-        });
-    } catch (e) {
-        console.error("Audit Log Error:", e);
+export async function getAdminOrdersFiltered(params: {
+    roundId?: number
+    status?: string
+    groupId?: number
+    search?: string
+    page?: number
+    pageSize?: number
+}) {
+    await requireAdmin()
+    const page = Math.max(1, params.page || 1)
+    const pageSize = Math.min(100, Math.max(10, params.pageSize || 25))
+    const where: any = {}
+
+    if (params.roundId && params.roundId > 0) {
+        where.roundId = params.roundId
+    }
+    if (params.status && params.status !== 'ALL') {
+        where.status = params.status
+    }
+    if (params.groupId && params.groupId > 0) {
+        where.member = { ...where.member, groupId: params.groupId }
+    }
+    if (params.search && params.search.trim()) {
+        const q = params.search.trim()
+        const numericId = Number(q.replace('#', ''))
+        where.OR = [
+            { member: { name: { contains: q } } },
+            { member: { group: { name: { contains: q } } } },
+            ...(Number.isInteger(numericId) && numericId > 0 ? [{ id: numericId }] : []),
+        ]
+    }
+
+    const baseRoundWhere = params.roundId && params.roundId > 0 ? { roundId: params.roundId } : {}
+
+    const [orders, totalCount, pendingCount, slipReviewCount, paidCount, completedCount] = await Promise.all([
+        prisma.order.findMany({
+            where,
+            skip: (page - 1) * pageSize,
+            take: pageSize,
+            include: {
+                member: { include: { group: true } },
+                items: { include: { product: true } },
+                round: true,
+                slips: { orderBy: { createdAt: 'desc' } },
+            },
+            orderBy: { createdAt: 'desc' },
+        }),
+        prisma.order.count({ where }),
+        prisma.order.count({ where: { ...baseRoundWhere, status: 'PENDING' } }),
+        prisma.order.count({ where: { ...baseRoundWhere, status: 'SLIP_REVIEW' } }),
+        prisma.order.count({ where: { ...baseRoundWhere, status: 'PAID' } }),
+        prisma.order.count({ where: { ...baseRoundWhere, status: 'COMPLETED' } }),
+    ])
+
+    return {
+        orders,
+        totalCount,
+        page,
+        pageSize,
+        totalPages: Math.max(1, Math.ceil(totalCount / pageSize)),
+        counts: { pendingCount, slipReviewCount, paidCount, completedCount },
     }
 }
 
-export async function deleteOrder(id: number) {
-    // Items will be deleted automatically if cascade is set in schema
-    // In our schema it is not, so we delete items first.
-    await prisma.orderItem.deleteMany({
-        where: { orderId: id }
+export async function createOrderAsAdmin(data: {
+    memberId: number
+    roundId: number
+    items: { productId: number; quantity: number }[]
+    status: string
+    note?: string
+}) {
+    const admin = await requireAdmin()
+    const validStatuses = ['PENDING', 'SLIP_REVIEW', 'PAID', 'COMPLETED']
+    if (!validStatuses.includes(data.status)) {
+        return { error: 'สถานะไม่ถูกต้อง' }
+    }
+    if (!data.items.length) {
+        return { error: 'กรุณาเลือกสินค้าอย่างน้อย 1 รายการ' }
+    }
+
+    const [member, round, products] = await Promise.all([
+        prisma.member.findUnique({ where: { id: data.memberId } }),
+        prisma.orderRound.findUnique({ where: { id: data.roundId } }),
+        prisma.product.findMany({ where: { id: { in: data.items.map(i => i.productId) } } }),
+    ])
+
+    if (!member) return { error: 'ไม่พบสมาชิก' }
+    if (!round) return { error: 'ไม่พบรอบสั่งซื้อ' }
+
+    const productMap = new Map(products.map(p => [p.id, p]))
+    const normalizedItems = data.items.map(item => {
+        const prod = productMap.get(item.productId)
+        if (!prod) throw new Error('ไม่พบสินค้า')
+        return { productId: prod.id, quantity: Math.max(1, item.quantity), price: prod.price }
     })
-    await prisma.order.delete({
-        where: { id }
+    const serverTotal = normalizedItems.reduce((sum, i) => sum + i.price * i.quantity, 0)
+
+    const order = await prisma.$transaction(async (tx) => {
+        const created = await tx.order.create({
+            data: {
+                memberId: member.id,
+                roundId: round.id,
+                total: serverTotal,
+                status: data.status,
+                transferInfo: data.note?.trim() || `สร้างโดยแอดมิน (${admin.username})`,
+                items: { create: normalizedItems },
+            },
+        })
+        await tx.orderStatusHistory.create({
+            data: {
+                orderId: created.id,
+                fromStatus: 'NEW',
+                toStatus: data.status,
+                changedBy: admin.id,
+                reason: data.note?.trim() || 'สร้างออเดอร์โดยผู้ดูแลระบบ',
+            },
+        })
+        return created
     })
+
+    await recordAuditLog('ADMIN_CREATE_ORDER', `OrderId: ${order.id}, Member: ${member.name}, Total: ${serverTotal}`, admin)
+    revalidatePath('/admin/orders')
+    revalidatePath('/admin/dashboard')
+    revalidatePath('/')
+    return { success: true, orderId: order.id }
+}
+
+export async function bulkUpdateOrderStatus(ids: number[], status: string) {
+    const admin = await requireAdmin()
+    const orders = await prisma.order.findMany({
+        where: { id: { in: ids } },
+        include: { member: true },
+    })
+
+    await prisma.$transaction(async (tx) => {
+        for (const order of orders) {
+            await tx.order.update({ where: { id: order.id }, data: { status } })
+            await tx.orderStatusHistory.create({
+                data: {
+                    orderId: order.id,
+                    fromStatus: order.status,
+                    toStatus: status,
+                    changedBy: admin.id,
+                    reason: 'อัปเดตสถานะแบบกลุ่ม',
+                },
+            })
+        }
+    })
+
+    await recordAuditLog('BULK_UPDATE_ORDER_STATUS', `Orders: [${ids.join(', ')}], Status → ${status}`, admin)
+    revalidatePath('/admin/orders')
+    revalidatePath('/admin/dashboard')
+    revalidatePath('/')
+}
+
+export async function updateOrderStatus(id: number, status: string, reason?: string) {
+    const admin = await requireAdmin()
+    const currentOrder = await prisma.order.findUnique({
+        where: { id },
+        include: { member: true },
+    })
+    if (!currentOrder) throw new Error('Order not found')
+
+    const previousStatus = currentOrder.status
+
+    await prisma.$transaction([
+        prisma.order.update({ where: { id }, data: { status } }),
+        prisma.orderStatusHistory.create({
+            data: {
+                orderId: id,
+                fromStatus: previousStatus,
+                toStatus: status,
+                changedBy: admin.id,
+                reason: reason || undefined,
+            },
+        }),
+    ])
+
+    try {
+        const allAdmins = await prisma.admin.findMany({ select: { id: true } })
+        const statusDisplay = getStatusDisplay(status)
+        const memberName = currentOrder.member.name
+
+        await Promise.all(
+            allAdmins
+                .filter(a => a.id !== admin.id)
+                .map(target =>
+                    prisma.notification.create({
+                        data: {
+                            type: 'STATUS_CHANGED',
+                            adminId: target.id,
+                            orderId: id,
+                            title: 'อัปเดตสถานะคำสั่งซื้อ',
+                            message: `ออเดอร์ #${id} (${memberName}) → ${statusDisplay}`,
+                        },
+                    })
+                )
+        )
+    } catch (error) {
+        console.error('[updateOrderStatus] Error creating notifications:', error)
+    }
+
+    await recordAuditLog('UPDATE_ORDER_STATUS', `Order: ${id}, Status: ${previousStatus} → ${status}, Reason: ${reason || 'N/A'}`, admin)
+    revalidatePath('/admin/orders')
+    revalidatePath('/admin/dashboard')
+    revalidatePath('/')
+}
+
+function getStatusDisplay(status: string): string {
+    const statusMap: { [key: string]: string } = {
+        PENDING: 'รอตรวจสอบ',
+        SLIP_REVIEW: 'รอตรวจสลิป',
+        PAID: 'จ่ายแล้ว',
+        COMPLETED: 'สำเร็จ',
+        CANCELLED: 'ยกเลิก',
+    }
+    return statusMap[status] || status
+}
+
+export async function updateOrder(
+    id: number,
+    data: {
+        memberId: number
+        items: { productId: number; quantity: number; price: number }[]
+        total: number
+    }
+) {
+    const admin = await requireAdmin()
+    const products = await prisma.product.findMany({
+        where: { id: { in: data.items.map(i => i.productId) } },
+    })
+    const productMap = new Map(products.map(p => [p.id, p]))
+    const normalizedItems = data.items.map(item => {
+        const prod = productMap.get(item.productId)
+        return {
+            productId: item.productId,
+            quantity: Math.max(1, item.quantity),
+            price: prod ? prod.price : item.price,
+        }
+    })
+    const serverTotal = normalizedItems.reduce((s, i) => s + i.price * i.quantity, 0)
+
+    await prisma.$transaction([
+        prisma.orderItem.deleteMany({ where: { orderId: id } }),
+        prisma.order.update({
+            where: { id },
+            data: {
+                memberId: data.memberId,
+                total: serverTotal,
+                items: { create: normalizedItems },
+            },
+        }),
+    ])
+    await recordAuditLog('UPDATE_ORDER', `OrderId: ${id}, MemberId: ${data.memberId}, Total: ${serverTotal}`, admin)
+    revalidatePath('/admin/orders')
+    revalidatePath('/admin/dashboard')
+    revalidatePath('/')
     return { success: true }
 }
 
-// --- File Upload ---
-import fs from 'fs'
-import path from 'path'
+export async function deleteOrder(id: number) {
+    const admin = await requireAdmin()
+    await prisma.$transaction([
+        prisma.slipRecord.deleteMany({ where: { orderId: id } }),
+        prisma.notification.deleteMany({ where: { orderId: id } }),
+        prisma.orderStatusHistory.deleteMany({ where: { orderId: id } }),
+        prisma.orderItem.deleteMany({ where: { orderId: id } }),
+        prisma.order.delete({ where: { id } }),
+    ])
+    await recordAuditLog('DELETE_ORDER', `OrderId: ${id}`, admin)
+    revalidatePath('/admin/orders')
+    revalidatePath('/admin/dashboard')
+    revalidatePath('/')
+    return { success: true }
+}
 
+// --- File Upload (used by order slip upload & admin) ---
 export async function uploadFile(formData: FormData) {
+    const headerStore = await headers()
+    const ip = headerStore.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+    if (!checkRateLimit(`upload:${ip}`, 20, 60_000)) {
+        throw new Error('อัปโหลดถี่เกินไป กรุณารอสักครู่')
+    }
+
     const file = formData.get('file') as File
     if (!file) return null
 
+    const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
+    const maxBytes = 5 * 1024 * 1024
+    if (!allowedTypes.has(file.type)) {
+        throw new Error('รองรับเฉพาะไฟล์ JPG, PNG หรือ WebP เท่านั้น')
+    }
+    if (file.size <= 0 || file.size > maxBytes) {
+        throw new Error('ไฟล์ต้องมีขนาดไม่เกิน 5 MB')
+    }
+
     const bytes = await file.arrayBuffer()
     const buffer = Buffer.from(bytes)
+    try {
+        const metadata = await sharp(buffer).metadata()
+        if (!metadata.format || !['jpeg', 'png', 'webp'].includes(metadata.format)) {
+            throw new Error('ชนิดข้อมูลภาพไม่ถูกต้อง')
+        }
+    } catch {
+        throw new Error('ไฟล์ภาพเสียหายหรือไม่ใช่รูปภาพที่รองรับ')
+    }
 
     const uploadDir = path.join(process.cwd(), 'public/uploads')
     if (!fs.existsSync(uploadDir)) {
         fs.mkdirSync(uploadDir, { recursive: true })
     }
 
-    // Sanitize filename and use timestamp
-    const filename = `${Date.now()}-${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`
+    const extension = file.type === 'image/png' ? '.png' : file.type === 'image/webp' ? '.webp' : '.jpg'
+    const filename = `${Date.now()}-${randomUUID()}${extension}`
     const filepath = path.join(uploadDir, filename)
     fs.writeFileSync(filepath, buffer)
 
     return `/uploads/${filename}`
 }
 
-export const uploadSlip = uploadFile; // Alias for backward compatibility
-// Get dashboard stats with optional filtering
+export const uploadSlip = uploadFile
+
+// --- Dashboard Stats ---
 export async function getDashboardStats(roundId?: number, search?: string, status?: string) {
-    const whereClause: any = {};
+    await requireAdmin()
+    const whereClause: any = {}
     if (roundId && roundId > 0) {
-        whereClause.roundId = roundId;
+        whereClause.roundId = roundId
     }
 
-    // Apply search filter to orders if provided
     if (search) {
+        const numericId = Number(search.replace('#', ''))
         whereClause.OR = [
             { member: { name: { contains: search } } },
-            { id: !isNaN(Number(search)) ? Number(search) : undefined }
-        ].filter(Boolean);
+            ...(Number.isInteger(numericId) && numericId > 0 ? [{ id: numericId }] : []),
+        ]
     }
 
-    // Apply status filter
     if (status && status !== 'ALL') {
-        whereClause.status = status;
+        whereClause.status = status
     }
 
-    // 1. Basic Counts
-    const totalMembers = await prisma.member.count();
-    const totalOrders = await prisma.order.count({ where: whereClause });
+    const nonCancelledWhere = status === 'CANCELLED'
+        ? whereClause
+        : { ...whereClause, status: whereClause.status || { not: 'CANCELLED' } }
 
-    // 2. Revenue & Water Counts
-    // We need to aggregate from items for precise product type counts
-    const allItems = await prisma.orderItem.findMany({
-        where: {
-            order: whereClause
-        },
-        include: { product: true }
-    });
+    const roundScopeWhere = roundId && roundId > 0 ? { roundId } : {}
 
-    let totalRevenue = 0;
-    let totalSmall = 0;
-    let totalLarge = 0;
+    const [totalMembers, totalOrders, allItems, recentOrders, ordersWithGroup, pendingQueue, allRoundOrders] = await Promise.all([
+        prisma.member.count(),
+        prisma.order.count({ where: nonCancelledWhere }),
+        prisma.orderItem.findMany({
+            where: { order: nonCancelledWhere },
+            include: { product: true },
+        }),
+        prisma.order.findMany({
+            where: whereClause,
+            take: 10,
+            orderBy: { createdAt: 'desc' },
+            include: {
+                member: { include: { group: true } },
+                round: true,
+                slips: { orderBy: { createdAt: 'desc' } },
+            },
+        }),
+        prisma.order.findMany({
+            where: nonCancelledWhere,
+            take: 500,
+            orderBy: { createdAt: 'desc' },
+            include: { member: { include: { group: true } } },
+        }),
+        prisma.order.findMany({
+            where: {
+                ...roundScopeWhere,
+                status: { in: ['PENDING', 'SLIP_REVIEW'] },
+            },
+            take: 50,
+            orderBy: { createdAt: 'asc' },
+            include: {
+                member: { include: { group: true } },
+                round: true,
+                slips: { orderBy: { createdAt: 'desc' } },
+            },
+        }),
+        prisma.order.findMany({
+            where: nonCancelledWhere,
+            select: { status: true, total: true },
+        }),
+    ])
+
+    let totalRevenue = 0
+    let totalSmall = 0
+    let totalLarge = 0
 
     allItems.forEach((item: any) => {
-        totalRevenue += item.price * item.quantity;
-        if (item.product.type === 'SMALL') totalSmall += item.quantity;
-        if (item.product.type === 'LARGE') totalLarge += item.quantity;
-    });
+        totalRevenue += item.price * item.quantity
+        if (item.product.type === 'SMALL') totalSmall += item.quantity
+        if (item.product.type === 'LARGE') totalLarge += item.quantity
+    })
 
-    // 3. Recent Orders
-    const recentOrders = await prisma.order.findMany({
-        where: whereClause,
-        take: 10,
-        orderBy: { createdAt: 'desc' },
-        include: {
-            member: { include: { group: true } },
-            round: true
+    let pendingCount = 0
+    let slipReviewCount = 0
+    let unpaidAmount = 0
+    let paidAmount = 0
+    let completedCount = 0
+
+    allRoundOrders.forEach((o) => {
+        if (o.status === 'PENDING') {
+            pendingCount++
+            unpaidAmount += o.total
+        } else if (o.status === 'SLIP_REVIEW') {
+            slipReviewCount++
+            unpaidAmount += o.total
+        } else if (o.status === 'PAID') {
+            paidAmount += o.total
+        } else if (o.status === 'COMPLETED') {
+            paidAmount += o.total
+            completedCount++
         }
-    });
+    })
 
-    // 4. Top Groups
-    const ordersWithGroup = await prisma.order.findMany({
-        where: whereClause,
-        include: {
-            member: { include: { group: true } }
-        }
-    });
-
-    const groupStats: Record<string, number> = {};
+    const groupStats: Record<string, number> = {}
     ordersWithGroup.forEach((order: any) => {
-        const groupName = order.member.group.name;
-        if (!groupStats[groupName]) {
-            groupStats[groupName] = 0;
-        }
-        groupStats[groupName] += order.total;
-    });
+        const groupName = order.member.group.name
+        if (!groupStats[groupName]) groupStats[groupName] = 0
+        groupStats[groupName] += order.total
+    })
 
-    // Convert to array and sort
     const topGroups = Object.entries(groupStats)
         .map(([name, total]) => ({ name, total }))
         .sort((a, b) => b.total - a.total)
-        .slice(0, 5);
+        .slice(0, 5)
+
+    const buyerStats = new Map<number, { name: string; groupName: string; total: number; orderCount: number }>()
+    ordersWithGroup.forEach((order: any) => {
+        const existing = buyerStats.get(order.member.id) || {
+            name: order.member.name,
+            groupName: order.member.group.name,
+            total: 0,
+            orderCount: 0,
+        }
+        buyerStats.set(order.member.id, {
+            ...existing,
+            total: existing.total + order.total,
+            orderCount: existing.orderCount + 1,
+        })
+    })
+
+    const topBuyers = Array.from(buyerStats.values())
+        .sort((a, b) => b.total - a.total || b.orderCount - a.orderCount)
+        .slice(0, 5)
 
     return {
         totalMembers,
@@ -584,166 +903,306 @@ export async function getDashboardStats(roundId?: number, search?: string, statu
         totalSmall,
         totalLarge,
         recentOrders,
-        topGroups
-    };
+        pendingQueue,
+        summaryCounts: {
+            pendingCount,
+            slipReviewCount,
+            unpaidAmount,
+            paidAmount,
+            completedCount,
+            completionRate: totalOrders > 0 ? Math.round((completedCount / totalOrders) * 100) : 0,
+        },
+        topGroups,
+        topBuyers,
+    }
 }
 
 export async function getAuditLogs(search?: string, date?: string) {
-    const where: any = {};
+    await requireAdmin()
+    const where: any = {}
 
     if (search) {
         where.OR = [
             { action: { contains: search } },
             { details: { contains: search } },
-            { ip: { contains: search } }
-        ];
+            { ip: { contains: search } },
+        ]
     }
 
     if (date) {
-        // Simple date string match (YYYY-MM-DD from input type='date')
-        // We'll look for logs created >= date 00:00 and < date+1 00:00
-        const startDate = new Date(date);
-        const endDate = new Date(date);
-        endDate.setDate(endDate.getDate() + 1);
+        const startDate = new Date(date)
+        const endDate = new Date(date)
+        endDate.setDate(endDate.getDate() + 1)
 
         where.createdAt = {
             gte: startDate,
-            lt: endDate
-        };
+            lt: endDate,
+        }
     }
 
     return await prisma.auditLog.findMany({
         where,
         orderBy: { createdAt: 'desc' },
-        take: 100
-    });
+        take: 100,
+    })
 }
 
-// --- Site Settings (Theme) ---
+// --- Site Settings (Theme & Layout) ---
 export async function getTheme(): Promise<string> {
-    const setting = await prisma.siteSetting.findUnique({
-        where: { key: 'theme' }
-    });
-    return setting?.value || 'ocean';
+    const setting = await prisma.siteSetting.findUnique({ where: { key: 'theme' } })
+    return setting?.value || 'ocean'
 }
 
 export async function setTheme(theme: string) {
-    const validThemes = ['ocean', 'sunrise', 'nature', 'violet', 'rose', 'slate', 'dark-night', 'glass', 'mono', 'aurora', 'warm-paper'];
-    if (!validThemes.includes(theme)) {
-        return { error: 'ธีมไม่ถูกต้อง' };
-    }
+    const admin = await requireAdmin()
+    const validThemes = ['ocean', 'sunrise', 'nature', 'violet', 'rose', 'slate', 'dark-night', 'glass', 'mono', 'aurora', 'warm-paper', 'candy', 'tropical']
+    if (!validThemes.includes(theme)) return { error: 'ธีมไม่ถูกต้อง' }
+
     await prisma.siteSetting.upsert({
         where: { key: 'theme' },
         update: { value: theme },
-        create: { key: 'theme', value: theme }
-    });
-    try {
-        const headerStore = await headers();
-        const ip = headerStore.get('x-forwarded-for') || 'unknown';
-        await prisma.auditLog.create({
-            data: {
-                action: 'CHANGE_THEME',
-                details: `Theme: ${theme}`,
-                ip
-            }
-        });
-    } catch (e) {
-        console.error("Audit Log Error:", e);
+        create: { key: 'theme', value: theme },
+    })
+    await recordAuditLog('CHANGE_THEME', `Theme: ${theme}`, admin)
+    revalidatePath('/', 'layout')
+    return { success: true }
+}
+
+export async function getSiteLayout(): Promise<string> {
+    const setting = await prisma.siteSetting.findUnique({ where: { key: 'site_layout' } })
+    return setting?.value || 'classic'
+}
+
+export async function setSiteLayout(layout: string) {
+    const admin = await requireAdmin()
+    const validLayouts = ['classic', 'compact', 'wide', 'focus', 'portal', 'split', 'bento', 'app-dock']
+    if (!validLayouts.includes(layout)) return { error: 'รูปแบบเลย์เอาต์ไม่ถูกต้อง' }
+
+    await prisma.siteSetting.upsert({
+        where: { key: 'site_layout' },
+        update: { value: layout },
+        create: { key: 'site_layout', value: layout },
+    })
+    await recordAuditLog('CHANGE_SITE_LAYOUT', `Layout: ${layout}`, admin)
+    revalidatePath('/', 'layout')
+    return { success: true }
+}
+
+// --- Organization Settings ---
+export type OrgSettings = {
+    orgName: string
+    orgSubtitle: string
+    pickupLocation: string
+    pickupNote: string
+}
+
+export async function getOrgSettings(): Promise<OrgSettings> {
+    const rows = await prisma.siteSetting.findMany({
+        where: { key: { in: ['org_name', 'org_subtitle', 'pickup_location', 'pickup_note'] } },
+    })
+    const map = Object.fromEntries(rows.map(r => [r.key, r.value]))
+    return {
+        orgName: map.org_name || 'สวัสดิการสำนักวิทยาการสารสนเทศ',
+        orgSubtitle: map.org_subtitle || 'สำนักงานศาลปกครอง',
+        pickupLocation: map.pickup_location || 'จุดรับสวัสดิการน้ำดื่ม สำนักวิทยาการสารสนเทศ',
+        pickupNote: map.pickup_note || 'กรุณาตรวจสอบรายชื่อและจำนวนแพ็คก่อนรับสินค้า',
     }
-    return { success: true };
+}
+
+export async function saveOrgSettings(data: OrgSettings) {
+    const admin = await requireAdmin()
+    if (!data.orgName?.trim()) return { error: 'กรุณาระบุชื่อหน่วยงาน/สวัสดิการ' }
+
+    const entries = [
+        { key: 'org_name', value: data.orgName.trim() },
+        { key: 'org_subtitle', value: (data.orgSubtitle || '').trim() },
+        { key: 'pickup_location', value: (data.pickupLocation || '').trim() },
+        { key: 'pickup_note', value: (data.pickupNote || '').trim() },
+    ]
+    await Promise.all(entries.map(({ key, value }) =>
+        prisma.siteSetting.upsert({
+            where: { key },
+            update: { value },
+            create: { key, value },
+        })
+    ))
+    await recordAuditLog('UPDATE_ORG_SETTINGS', `Org: ${data.orgName.trim()}`, admin)
+    revalidatePath('/', 'layout')
+    return { success: true }
+}
+
+// --- Admin Accounts Management ---
+export async function getAdminAccounts() {
+    await requireAdmin()
+    return await prisma.admin.findMany({
+        select: { id: true, username: true, createdAt: true, updatedAt: true },
+        orderBy: { id: 'asc' },
+    })
+}
+
+export async function createAdminAccount(username: string, password: string) {
+    const admin = await requireAdmin()
+    const cleanUser = username.trim()
+    if (!cleanUser || cleanUser.length < 3) return { error: 'ชื่อผู้ใช้ต้องมีอย่างน้อย 3 ตัวอักษร' }
+    if (!password || password.length < 6) return { error: 'รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร' }
+
+    const existing = await prisma.admin.findUnique({ where: { username: cleanUser } })
+    if (existing) return { error: 'ชื่อผู้ใช้นี้มีอยู่แล้ว' }
+
+    const passwordHash = bcrypt.hashSync(password, 10)
+    await prisma.admin.create({ data: { username: cleanUser, passwordHash } })
+    await recordAuditLog('CREATE_ADMIN', `Created admin: ${cleanUser}`, admin)
+    revalidatePath('/admin/settings')
+    return { success: true }
+}
+
+export async function changeAdminPassword(targetAdminId: number, newPassword: string) {
+    const admin = await requireAdmin()
+    if (!newPassword || newPassword.length < 6) {
+        return { error: 'รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร' }
+    }
+    const target = await prisma.admin.findUnique({ where: { id: targetAdminId } })
+    if (!target) return { error: 'ไม่พบบัญชีผู้ดูแลระบบ' }
+
+    const passwordHash = bcrypt.hashSync(newPassword, 10)
+    await prisma.admin.update({ where: { id: targetAdminId }, data: { passwordHash } })
+    await recordAuditLog('CHANGE_ADMIN_PASSWORD', `Changed password for: ${target.username}`, admin)
+    return { success: true }
+}
+
+export async function deleteAdminAccount(targetAdminId: number) {
+    const admin = await requireAdmin()
+    if (admin.id === targetAdminId) {
+        return { error: 'ไม่สามารถลบบัญชีที่กำลังใช้งานอยู่ได้' }
+    }
+    const count = await prisma.admin.count()
+    if (count <= 1) {
+        return { error: 'ต้องมีผู้ดูแลระบบอย่างน้อย 1 บัญชี' }
+    }
+    const target = await prisma.admin.delete({ where: { id: targetAdminId } })
+    await recordAuditLog('DELETE_ADMIN', `Deleted admin: ${target.username}`, admin)
+    revalidatePath('/admin/settings')
+    return { success: true }
 }
 
 // --- AI / Slip Verification Settings ---
+export type AdminAiSettings = AiSettings & {
+    geminiKeyConfigured: boolean
+    visionKeyConfigured: boolean
+}
 
-export type AiSettings = {
-    aiProvider: 'typhoon' | 'bedrock';
-    recipientName: string;
-    recipientAccountSuffix: string;
-    bedrockRegion: string;
-    bedrockModelId: string;
-    bedrockAccessKeyId: string;
-    bedrockSecretAccessKey: string;
-};
-
-const AI_SETTING_KEYS = [
-    'ai_provider',
-    'ai_recipient_name',
-    'ai_recipient_account_suffix',
-    'bedrock_region',
-    'bedrock_model_id',
-    'bedrock_access_key_id',
-    'bedrock_secret_access_key',
-] as const;
-
-const AI_DEFAULTS: AiSettings = {
-    aiProvider: 'typhoon',
-    recipientName: 'ฑีภากรณ์ สำเภา',
-    recipientAccountSuffix: '1991',
-    bedrockRegion: 'us-east-1',
-    bedrockModelId: 'anthropic.claude-haiku-4-5',
-    bedrockAccessKeyId: '',
-    bedrockSecretAccessKey: '',
-};
-
-export async function getAiSettings(): Promise<AiSettings> {
-    const rows = await prisma.siteSetting.findMany({
-        where: { key: { in: [...AI_SETTING_KEYS] } }
-    });
-    const map: Record<string, string> = {};
-    for (const row of rows) map[row.key] = row.value;
-
+export async function getAiSettingsForAdmin(): Promise<AdminAiSettings> {
+    await requireAdmin()
+    const settings = await getServerAiSettings()
     return {
-        aiProvider: (map['ai_provider'] as AiSettings['aiProvider']) || AI_DEFAULTS.aiProvider,
-        recipientName: map['ai_recipient_name'] || AI_DEFAULTS.recipientName,
-        recipientAccountSuffix: map['ai_recipient_account_suffix'] || AI_DEFAULTS.recipientAccountSuffix,
-        bedrockRegion: map['bedrock_region'] || AI_DEFAULTS.bedrockRegion,
-        bedrockModelId: map['bedrock_model_id'] || AI_DEFAULTS.bedrockModelId,
-        bedrockAccessKeyId: map['bedrock_access_key_id'] || AI_DEFAULTS.bedrockAccessKeyId,
-        bedrockSecretAccessKey: map['bedrock_secret_access_key'] || AI_DEFAULTS.bedrockSecretAccessKey,
-    };
+        ...settings,
+        geminiApiKey: '',
+        visionApiKey: '',
+        geminiKeyConfigured: Boolean(settings.geminiApiKey),
+        visionKeyConfigured: Boolean(settings.visionApiKey),
+    }
 }
 
 export async function saveAiSettings(settings: AiSettings) {
-    const validProviders = ['typhoon', 'bedrock'];
-    if (!validProviders.includes(settings.aiProvider)) return { error: 'AI provider ไม่ถูกต้อง' };
-    if (!settings.recipientName?.trim()) return { error: 'กรุณากรอกชื่อผู้รับเงิน' };
-    if (!settings.recipientAccountSuffix?.trim()) return { error: 'กรุณากรอกเลขท้ายบัญชี' };
-    if (settings.aiProvider === 'bedrock') {
-        if (!settings.bedrockAccessKeyId?.trim()) return { error: 'กรุณากรอก AWS Access Key ID' };
-        if (!settings.bedrockSecretAccessKey?.trim()) return { error: 'กรุณากรอก AWS Secret Access Key' };
+    const admin = await requireAdmin()
+    const validProviders = ['gemini', 'openai_compat', 'typhoon']
+    if (!validProviders.includes(settings.aiProvider)) return { error: 'AI provider ไม่ถูกต้อง' }
+    if (!settings.recipientName?.trim()) return { error: 'กรุณากรอกชื่อผู้รับเงิน' }
+    if (!settings.recipientAccountSuffix?.trim()) return { error: 'กรุณากรอกเลขท้ายบัญชี' }
+
+    const current = await getServerAiSettings()
+    const geminiApiKey = settings.geminiApiKey?.trim() || current.geminiApiKey
+    const visionApiKey = settings.visionApiKey?.trim() || current.visionApiKey
+
+    if (settings.slipVerifyEnabled && settings.aiProvider === 'gemini' && !geminiApiKey) {
+        return { error: 'กรุณากรอก Gemini API Key (รับฟรีได้ที่ Google AI Studio)' }
+    }
+    if (settings.slipVerifyEnabled && settings.aiProvider === 'openai_compat') {
+        if (!settings.visionBaseUrl?.trim()) return { error: 'กรุณาระบุ Endpoint Base URL' }
+        if (!settings.visionModelId?.trim()) return { error: 'กรุณาระบุชื่อโมเดล Vision' }
+    }
+    if (settings.slipVerifyEnabled && settings.aiProvider === 'typhoon' && !process.env.TYPHOON_API_KEY) {
+        return { error: 'ยังไม่ได้ตั้งค่า Typhoon API Key ในเซิร์ฟเวอร์' }
     }
 
     const entries: { key: string; value: string }[] = [
+        { key: 'slip_verify_enabled', value: String(settings.slipVerifyEnabled) },
         { key: 'ai_provider', value: settings.aiProvider },
         { key: 'ai_recipient_name', value: settings.recipientName.trim() },
         { key: 'ai_recipient_account_suffix', value: settings.recipientAccountSuffix.trim() },
-        { key: 'bedrock_region', value: settings.bedrockRegion || AI_DEFAULTS.bedrockRegion },
-        { key: 'bedrock_model_id', value: settings.bedrockModelId || AI_DEFAULTS.bedrockModelId },
-        { key: 'bedrock_access_key_id', value: settings.bedrockAccessKeyId?.trim() || '' },
-        { key: 'bedrock_secret_access_key', value: settings.bedrockSecretAccessKey?.trim() || '' },
-    ];
+        { key: 'gemini_api_key', value: geminiApiKey || '' },
+        { key: 'gemini_model', value: settings.geminiModel || AI_DEFAULTS.geminiModel },
+        { key: 'vision_base_url', value: settings.visionBaseUrl?.trim() || AI_DEFAULTS.visionBaseUrl },
+        { key: 'vision_model_id', value: settings.visionModelId?.trim() || AI_DEFAULTS.visionModelId },
+        { key: 'vision_api_key', value: visionApiKey || '' },
+    ]
 
     await Promise.all(entries.map(({ key, value }) =>
         prisma.siteSetting.upsert({
             where: { key },
             update: { value },
-            create: { key, value }
+            create: { key, value },
         })
-    ));
+    ))
 
-    try {
-        const headerStore = await headers();
-        const ip = headerStore.get('x-forwarded-for') || 'unknown';
-        await prisma.auditLog.create({
-            data: {
-                action: 'UPDATE_AI_SETTINGS',
-                details: `Provider: ${settings.aiProvider}, Recipient: ${settings.recipientName}`,
-                ip
-            }
-        });
-    } catch (e) {
-        console.error('Audit Log Error:', e);
+    const { invalidateAiSettingsCache } = await import('@/app/chatbot-actions')
+    await invalidateAiSettingsCache()
+
+    await recordAuditLog('UPDATE_AI_SETTINGS', `Provider: ${settings.aiProvider}, Recipient: ${settings.recipientName}`, admin)
+    revalidatePath('/admin/settings')
+    return { success: true }
+}
+
+export async function testAiSlipVerification(formData: FormData, expectedTotal: number = 0) {
+    await requireAdmin()
+    const file = formData.get('file') as File
+    if (!file) return { success: false, error: 'กรุณาเลือกรูปสลิปสำหรับทดสอบ' }
+
+    const bytes = await file.arrayBuffer()
+    const buffer = Buffer.from(bytes)
+    const mimeType = file.type || 'image/jpeg'
+
+    const { inspectSlipWithoutUpload } = await import('@/app/chatbot-actions')
+    const { qrInfo, analysis } = await inspectSlipWithoutUpload(buffer, expectedTotal, mimeType)
+    return { success: true, qrInfo, analysis }
+}
+
+// --- PromptPay QR Settings ---
+export async function getPromptPaySettings() {
+    const settings = await prisma.siteSetting.findMany({
+        where: { key: { in: ['promptpay_id', 'promptpay_account_name'] } },
+    })
+    const map = Object.fromEntries(settings.map(s => [s.key, s.value]))
+    return {
+        promptpayId: map['promptpay_id'] || '1340390001991',
+        accountName: map['promptpay_account_name'] || 'นายฑีภากรณ์ สำเภา',
+    }
+}
+
+export async function savePromptPaySettings(data: { promptpayId: string; accountName: string }) {
+    const admin = await requireAdmin()
+    if (!data.promptpayId?.trim()) return { error: 'กรุณาระบุหมายเลขพร้อมเพย์' }
+    if (!data.accountName?.trim()) return { error: 'กรุณาระบุชื่อบัญชี' }
+
+    const cleanId = data.promptpayId.replace(/[^0-9]/g, '')
+    if (cleanId.length !== 10 && cleanId.length !== 13) {
+        return { error: 'หมายเลขพร้อมเพย์ต้องเป็นเบอร์โทรศัพท์ (10 หลัก) หรือเลขบัตรประชาชน (13 หลัก)' }
     }
 
-    return { success: true };
+    await prisma.siteSetting.upsert({
+        where: { key: 'promptpay_id' },
+        update: { value: cleanId },
+        create: { key: 'promptpay_id', value: cleanId },
+    })
+
+    await prisma.siteSetting.upsert({
+        where: { key: 'promptpay_account_name' },
+        update: { value: data.accountName.trim() },
+        create: { key: 'promptpay_account_name', value: data.accountName.trim() },
+    })
+
+    await recordAuditLog('UPDATE_PROMPTPAY_SETTINGS', `PromptPay ID: ${cleanId}, Name: ${data.accountName.trim()}`, admin)
+    revalidatePath('/', 'layout')
+    revalidatePath('/order')
+    return { success: true }
 }

@@ -67,6 +67,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                     <div
                         key={toast.id}
                         className="mb-3 toast-modern"
+                        role={toast.type === 'error' ? 'alert' : 'status'}
+                        aria-live={toast.type === 'error' ? 'assertive' : 'polite'}
+                        aria-atomic="true"
                         style={{
                             minWidth: '320px',
                             maxWidth: '450px',
@@ -130,6 +133,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                             </div>
                             <button
                                 type="button"
+                                aria-label="ปิดการแจ้งเตือน"
                                 style={{
                                     background: 'transparent',
                                     border: 'none',

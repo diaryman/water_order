@@ -1,0 +1,24 @@
+#!/usr/bin/expect -f
+set timeout 60
+set password "nsureb62@librom51#"
+
+spawn ssh -o StrictHostKeyChecking=no ckan@10.10.10.75
+expect {
+    "*assword:*" { send "$password\r" }
+}
+
+expect "*$*"
+send "sudo su -\r"
+expect "*assword*"
+send "$password\r"
+
+expect "*#*"
+send "cd /home/ckan/wateroder/water_order\r"
+expect "*#*"
+send "echo '\n=== ดู Log ปัญหาการตรวจสอบสลิป ===\n'\r"
+send "docker compose logs --tail 100 app\r"
+expect "*#*"
+send "exit\r"
+expect "*$*"
+send "exit\r"
+expect eof

@@ -1,7 +1,10 @@
 'use client';
 
 import { useState, useEffect, ChangeEvent, MouseEvent } from 'react';
+import Image from 'next/image';
 import { getAdminPaymentMethods, togglePaymentMethod, createPaymentMethod, deletePaymentMethod } from '../actions';
+import { ConfirmModal } from '@/app/components/ConfirmModal';
+import { useToast } from '@/app/components/ToastProvider';
 
 interface PaymentMethod {
     id: number;
@@ -13,7 +16,11 @@ interface PaymentMethod {
 }
 
 export default function AdminPaymentMethodsPage() {
+    const { success } = useToast();
     const [methods, setMethods] = useState<PaymentMethod[]>([]);
+
+    // Delete Confirm State
+    const [deleteConfirm, setDeleteConfirm] = useState<{ isOpen: boolean; id?: number; bankName?: string }>({ isOpen: false });
 
     // Form State
     const [showAddForm, setShowAddForm] = useState(false);
@@ -86,10 +93,16 @@ export default function AdminPaymentMethodsPage() {
         setEditingId(null);
     }
 
-    async function handleDelete(id: number) {
-        if (!confirm('ยืนยันลบบัญชีธนาคารนี้?')) return;
-        await deletePaymentMethod(id);
+    function openDeleteConfirm(id: number, bankName: string) {
+        setDeleteConfirm({ isOpen: true, id, bankName });
+    }
+
+    async function confirmDelete() {
+        if (!deleteConfirm.id) return;
+        await deletePaymentMethod(deleteConfirm.id);
+        success('✅ ลบบัญชีธนาคารสำเร็จ');
         await loadData();
+        setDeleteConfirm({ isOpen: false });
     }
 
     function showQr(url: string) {
@@ -101,7 +114,11 @@ export default function AdminPaymentMethodsPage() {
         <div className="container py-4 text-dark">
             <div className="d-flex justify-content-between align-items-center mb-4">
                 <h2 className="fw-bold"><i className="bi bi-credit-card-2-front text-primary me-2"></i>จัดการวิธีการชำระเงิน</h2>
-                <button className="btn btn-primary btn-custom shadow-sm" onClick={() => setShowAddForm(true)}>
+                <button
+                    className="btn btn-primary btn-custom shadow-sm"
+                    onClick={() => setShowAddForm(true)}
+                    aria-label="เพิ่มบัญชีธนาคารหรือพร้อมเพย์ใหม่"
+                >
                     <i className="bi bi-plus-lg me-2"></i>เพิ่มบัญชีใหม่
                 </button>
             </div>
@@ -111,32 +128,41 @@ export default function AdminPaymentMethodsPage() {
                     <h5 className="fw-bold mb-3">{editingId ? 'แก้ไขบัญชี' : 'เพิ่มบัญชีธนาคาร/พร้อมเพย์'}</h5>
                     <div className="row g-3">
                         <div className="col-md-3">
-                            <label className="form-label small">ธนาคาร/ผู้ให้บริการ</label>
+                            <label className="form-label small">ธนาคาร/ผู้ให้บริการ <span className="text-danger">*</span></label>
                             <input
                                 type="text"
                                 className="form-control"
                                 value={bankName}
                                 onChange={(e: ChangeEvent<HTMLInputElement>) => setBankName(e.target.value)}
                                 placeholder="เช่น กสิกรไทย, พร้อมเพย์"
+                                required
+                                aria-required="true"
+                                aria-label="ชื่อธนาคาร"
                             />
                         </div>
                         <div className="col-md-3">
-                            <label className="form-label small">ชื่อบัญชี</label>
+                            <label className="form-label small">ชื่อบัญชี <span className="text-danger">*</span></label>
                             <input
                                 type="text"
                                 className="form-control"
                                 value={accountName}
                                 onChange={(e: ChangeEvent<HTMLInputElement>) => setAccountName(e.target.value)}
                                 placeholder="ชื่อ นามสกุล"
+                                required
+                                aria-required="true"
+                                aria-label="ชื่อเจ้าของบัญชี"
                             />
                         </div>
                         <div className="col-md-3">
-                            <label className="form-label small">เลขที่บัญชี / เบอร์โทร</label>
+                            <label className="form-label small">เลขที่บัญชี / เบอร์โทร <span className="text-danger">*</span></label>
                             <input
                                 type="text"
                                 className="form-control"
                                 value={accountNumber}
                                 onChange={(e: ChangeEvent<HTMLInputElement>) => setAccountNumber(e.target.value)}
+                                required
+                                aria-required="true"
+                                aria-label="เลขที่บัญชี"
                             />
                         </div>
                         <div className="col-md-3">
@@ -146,6 +172,7 @@ export default function AdminPaymentMethodsPage() {
                                 className="form-control"
                                 accept="image/*"
                                 onChange={(e: ChangeEvent<HTMLInputElement>) => e.target.files?.[0] && setSelectedFile(e.target.files[0])}
+                                aria-label="ไฟล์ QR Code"
                             />
                         </div>
                         <div className="col-12 d-flex justify-content-end gap-2 mt-3">
@@ -203,7 +230,7 @@ export default function AdminPaymentMethodsPage() {
                                         >
                                             <i className="bi bi-pencil"></i>
                                         </button>
-                                        <button className="btn btn-sm btn-outline-danger" onClick={() => handleDelete(m.id)}>
+                                        <button className="btn btn-sm btn-outline-danger" onClick={() => openDeleteConfirm(m.id, m.bankName)}>
                                             <i className="bi bi-trash"></i>
                                         </button>
                                     </td>
@@ -235,12 +262,25 @@ export default function AdminPaymentMethodsPage() {
                                 <button type="button" className="btn-close" onClick={() => setShowQrModal(false)}></button>
                             </div>
                             <div className="modal-body text-center">
-                                <img src={currentQrUrl} alt="QR Code" className="img-fluid" style={{ maxHeight: '500px' }} />
+                                <Image src={currentQrUrl} alt="QR Code" width={500} height={500} unoptimized className="img-fluid" style={{ maxHeight: '500px', width: 'auto', objectFit: 'contain' }} />
                             </div>
                         </div>
                     </div>
                 </div>
             )}
+
+            {/* Delete Confirmation Modal */}
+            <ConfirmModal
+                isOpen={deleteConfirm.isOpen}
+                title="ลบบัญชีธนาคาร"
+                message="คุณแน่ใจว่าต้องการลบบัญชีธนาคารนี้หรือไม่? การกระทำนี้ไม่สามารถย้อนกลับได้"
+                itemName={deleteConfirm.bankName}
+                confirmText="ลบ"
+                cancelText="ยกเลิก"
+                isDangerous={true}
+                onConfirm={confirmDelete}
+                onCancel={() => setDeleteConfirm({ isOpen: false })}
+            />
         </div>
     );
 }

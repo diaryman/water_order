@@ -1,15 +1,23 @@
-
 import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
 import mime from 'mime';
 
-export async function GET(request: NextRequest, { params }: { params: Promise<{ filename: string }> }) {
+const SAFE_FILENAME_RE = /^[a-zA-Z0-9._-]+$/;
+
+export async function GET(_request: NextRequest, { params }: { params: Promise<{ filename: string }> }) {
     const { filename } = await params;
 
-    // Define the path to the uploads directory
-    // We use process.cwd() to locate the project root, consistent with where files are saved
-    const filePath = path.join(process.cwd(), 'public/uploads', filename);
+    if (!filename || !SAFE_FILENAME_RE.test(filename) || filename.includes('..')) {
+        return new NextResponse('Invalid filename', { status: 400 });
+    }
+
+    const uploadRoot = path.resolve(process.cwd(), 'public/uploads');
+    const filePath = path.resolve(uploadRoot, path.basename(filename));
+
+    if (!filePath.startsWith(uploadRoot + path.sep)) {
+        return new NextResponse('Forbidden', { status: 403 });
+    }
 
     if (!fs.existsSync(filePath)) {
         return new NextResponse('File not found', { status: 404 });
@@ -21,7 +29,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     return new NextResponse(fileBuffer, {
         headers: {
             'Content-Type': contentType,
-            'Cache-Control': 'public, max-age=31536000, immutable',
+            'Cache-Control': 'private, max-age=3600',
+            'X-Content-Type-Options': 'nosniff',
         },
     });
 }

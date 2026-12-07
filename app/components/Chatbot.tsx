@@ -190,7 +190,7 @@ export default function Chatbot() {
 
     // ============ Final Order Creation ============
 
-    const createFinalOrder = async (slipsToUse: any[], forcedStatus?: string) => {
+    const createFinalOrder = async (slipsToUse: any[], _forcedStatus?: string) => {
         if (!pendingOrder) return
         setIsLoading(true)
         try {
@@ -200,8 +200,7 @@ export default function Chatbot() {
                     memberId: pendingOrder.memberId,
                     items: pendingOrder.items.map(i => ({ productId: i.productId, quantity: i.quantity, price: i.price })),
                     total: pendingOrder.total,
-                },
-                forcedStatus
+                }
             )
 
             if (result.success) {
@@ -278,6 +277,9 @@ export default function Chatbot() {
                 time: analysis.time as string,
                 isCorrectRecipient: analysis.isCorrectRecipient,
                 isCorrectAmount: analysis.isCorrectAmount ?? null,
+                verifyToken: (verifyResult as any).verifyToken,
+                transRef: (analysis as any).transRef || null,
+                qrHash: (analysis as any).qrHash || null,
             }
 
             const newSlips = [...uploadedSlips, newSlip]
@@ -662,32 +664,32 @@ export default function Chatbot() {
 
             <input ref={fileInputRef} type="file" accept="image/jpeg,image/png" style={{ display: 'none' }} onChange={handleSlipUpload} />
 
-            <div className="position-fixed bottom-0 end-0 p-3" style={{ zIndex: 1050 }}>
+            <div className="position-fixed bottom-0 end-0 p-3 chatbot-shell" style={{ zIndex: 1050 }}>
                 {isOpen && (
-                    <div className="card shadow-lg mb-3 border-0 overflow-hidden"
-                        style={{ width: '380px', height: '600px', borderRadius: '1.25rem', display: 'flex', flexDirection: 'column' }}>
+                    <div className="card shadow mb-3 overflow-hidden"
+                        style={{ width: '370px', maxWidth: 'calc(100vw - 24px)', height: '560px', borderRadius: '14px', border: '1px solid rgba(15,23,42,0.12)', display: 'flex', flexDirection: 'column' }}>
                         <div className="card-header text-white d-flex justify-content-between align-items-center py-3 border-0"
-                            style={{ background: 'linear-gradient(135deg, #0d6efd, #0dcaf0)', flexShrink: 0 }}>
-                            <div className="d-flex align-items-center">
-                                <div className="bg-white text-primary rounded-circle d-flex align-items-center justify-content-center me-2" style={{ width: '32px', height: '32px' }}>
-                                    <i className="bi bi-robot fs-5"></i>
+                            style={{ background: '#0f172a', flexShrink: 0 }}>
+                            <div className="d-flex align-items-center gap-2">
+                                <div className="rounded-2 d-flex align-items-center justify-content-center" style={{ width: '30px', height: '30px', background: 'rgba(255,255,255,0.14)', color: '#fff' }}>
+                                    <i className="bi bi-droplet-fill"></i>
                                 </div>
                                 <div>
-                                    <h6 className="mb-0 fw-bold">น้องน้ำ</h6>
-                                    <div style={{ fontSize: '0.65rem', opacity: 0.9 }}>ผู้ช่วยสั่งน้ำ พร้อมให้บริการค่ะ 💧</div>
+                                    <div className="fw-semibold" style={{ fontSize: '0.88rem', lineHeight: 1.2 }}>ผู้ช่วยสั่งน้ำดื่ม</div>
+                                    <div style={{ fontSize: '0.7rem', opacity: 0.7 }}>สอบถามยอด สั่งซื้อ หรือส่งสลิป</div>
                                 </div>
                             </div>
-                            <button className="btn-close btn-close-white" onClick={() => setIsOpen(false)}></button>
+                            <button className="btn-close btn-close-white btn-sm" onClick={() => setIsOpen(false)} aria-label="ปิดผู้ช่วยสั่งน้ำ"></button>
                         </div>
 
                         {renderProgressBar()}
 
-                        <div className="card-body overflow-auto p-3 chat-scroll-area" ref={scrollRef} style={{ backgroundColor: '#f0f4f8', flex: 1 }}>
+                        <div className="card-body overflow-auto p-3 chat-scroll-area" ref={scrollRef} style={{ backgroundColor: '#f5f6f8', flex: 1 }}>
                             {messages.map((m, i) => renderMessage(m, i))}
                             {isLoading && (
                                 <div className="d-flex justify-content-start mb-3 chat-wizard-step">
-                                    <div className="bg-white p-2 px-3 shadow-sm text-muted" style={{ borderRadius: '1rem', fontSize: '0.85rem' }}>
-                                        น้องน้ำกำลังพิมพ์...
+                                    <div className="bg-white p-2 px-3 border text-muted" style={{ borderRadius: '10px', fontSize: '0.82rem' }}>
+                                        กำลังพิมพ์...
                                     </div>
                                 </div>
                             )}
@@ -699,24 +701,37 @@ export default function Chatbot() {
                             <div className="p-3 bg-white border-top">
                                 <div className="d-flex gap-2 mb-2">
                                     {['อยากสั่งน้ำ', 'สรุปสถิติรอบนี้'].map(chip => (
-                                        <button key={chip} className="btn btn-xs btn-outline-primary rounded-pill py-1 px-3"
-                                            style={{ fontSize: '0.75rem' }} onClick={() => handleQuickAction(chip)}>{chip}</button>
+                                        <button key={chip} className="btn btn-sm btn-light border py-1 px-2"
+                                            style={{ fontSize: '0.74rem', borderRadius: '7px' }} onClick={() => handleQuickAction(chip)}>{chip}</button>
                                     ))}
                                 </div>
-                                <div className="input-group">
-                                    <input type="text" className="form-control border-0 bg-light" placeholder="พิมข้อความ..."
+                                <div className="input-group input-group-sm">
+                                    <input type="text" className="form-control bg-light border" placeholder="พิมพ์ข้อความ..."
                                         value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleSend()} />
-                                    <button className="btn btn-primary" onClick={handleSend}><i className="bi bi-send-fill"></i></button>
+                                    <button className="btn btn-dark" onClick={handleSend} aria-label="ส่งข้อความ"><i className="bi bi-send"></i></button>
                                 </div>
                             </div>
                         )}
                     </div>
                 )}
-                <button className="btn btn-primary rounded-circle shadow-lg fab-button"
-                    style={{ width: '60px', height: '60px', fontSize: '1.5rem' }}
+                <button
+                    className="d-inline-flex align-items-center gap-2 shadow-sm"
+                    style={{
+                        background: '#0f172a',
+                        color: '#ffffff',
+                        border: '1px solid rgba(255,255,255,0.14)',
+                        borderRadius: '999px',
+                        padding: isOpen ? '0.65rem' : '0.62rem 1rem',
+                        fontSize: '0.84rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                    }}
+                    aria-label={isOpen ? 'ปิดผู้ช่วยสั่งน้ำ' : 'เปิดผู้ช่วยสั่งน้ำ'}
+                    aria-expanded={isOpen}
                     onMouseEnter={() => setIsHovered(true)} onMouseLeave={() => setIsHovered(false)}
                     onClick={() => setIsOpen(!isOpen)}>
-                    <i className={`bi bi-${isOpen ? 'x-lg' : 'chat-dots-fill'}`}></i>
+                    <i className={`bi bi-${isOpen ? 'x-lg' : 'chat-left-text'}`}></i>
+                    {!isOpen && <span>ผู้ช่วย</span>}
                 </button>
             </div>
 

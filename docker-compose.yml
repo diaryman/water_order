@@ -15,6 +15,11 @@ services:
       - TZ=Asia/Bangkok
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - OPENAI_BASE_URL=${OPENAI_BASE_URL}
+      - TYPHOON_API_KEY=${TYPHOON_API_KEY}
+      - TYPHOON_BASE_URL=${TYPHOON_BASE_URL:-https://api.opentyphoon.ai/v1}
+      - TYPHOON_OCR_MODEL=${TYPHOON_OCR_MODEL:-typhoon-ocr}
+      - TYPHOON_CHAT_MODEL=${TYPHOON_CHAT_MODEL:-typhoon-v2.1-12b-instruct}
+      - AUTO_APPROVE_SLIPS=${AUTO_APPROVE_SLIPS:-false}
     volumes:
       # Persist SQLite database folder (needs write access for WAL files)
       - ./prisma:/app/prisma

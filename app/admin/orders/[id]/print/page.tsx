@@ -93,9 +93,9 @@ export default async function PrintOrderPage(props: { params: Promise<{ id: stri
 
                 {/* Print Button (Hide when printing) */}
                 <div className="text-center mt-5 d-print-none">
-                    <PrintButton />
+                    <PrintButton orderId={order.id} />
                     <div className="mt-2 text-muted small">
-                        * กด Command/Ctrl + P เพื่อพิมพ์
+                        * ใบเสร็จเป็นไฟล์ PDF มาตรฐาน สามารถดาวน์โหลดหรือเปิดเพื่อพิมพ์ได้
                     </div>
                 </div>
 

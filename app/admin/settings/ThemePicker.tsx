@@ -1,31 +1,17 @@
 'use client';
 
 import { useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import { setTheme } from '@/app/admin/actions';
 
-const themeGroups = [
-    {
-        label: 'สีสัน',
-        themes: [
-            { id: 'ocean', name: 'ฟ้า-ขาว', nameEn: 'Ocean', desc: 'สดใส เย็นตา สบายใจ', cls: 'prev-ocean', icon: 'bi-water', activeColor: '#0ea5e9' },
-            { id: 'sunrise', name: 'ส้ม-ขาว', nameEn: 'Sunrise', desc: 'อบอุ่น มีพลังงาน', cls: 'prev-sunrise', icon: 'bi-sunrise-fill', activeColor: '#f97316' },
-            { id: 'nature', name: 'เขียว-ขาว', nameEn: 'Nature', desc: 'สดชื่น ผ่อนคลาย', cls: 'prev-nature', icon: 'bi-tree-fill', activeColor: '#22c55e' },
-            { id: 'violet', name: 'ม่วง-ขาว', nameEn: 'Violet', desc: 'หรูหรา ทันสมัย', cls: 'prev-violet', icon: 'bi-gem', activeColor: '#7c3aed' },
-            { id: 'rose', name: 'ชมพู-ขาว', nameEn: 'Rose', desc: 'สวยงาม เรียบหรู', cls: 'prev-rose', icon: 'bi-flower1', activeColor: '#be185d' },
-            { id: 'slate', name: 'เทา-ขาว', nameEn: 'Slate', desc: 'มินิมอล ดูโปร', cls: 'prev-slate', icon: 'bi-circle-half', activeColor: '#475569' },
-        ]
-    },
-    {
-        label: 'สไตล์พิเศษ',
-        themes: [
-            { id: 'dark-night', name: 'เข้ม-ฟ้า', nameEn: 'Dark Night', desc: 'Dark mode ครบเซต สายตาไม่ล้า', cls: 'prev-dark-night', icon: 'bi-moon-stars-fill', activeColor: '#38bdf8' },
-            { id: 'glass', name: 'กระจกใส', nameEn: 'Glass', desc: 'Glassmorphism การ์ดโปร่งใสบน gradient', cls: 'prev-glass', icon: 'bi-layers-fill', activeColor: '#6366f1' },
-            { id: 'mono', name: 'ขาว-ดำ', nameEn: 'Mono Clean', desc: 'Ultra minimal ไม่มีเงา เส้นสะอาด', cls: 'prev-mono', icon: 'bi-grid-1x2-fill', activeColor: '#111111' },
-            { id: 'aurora', name: 'ออโรร่า', nameEn: 'Aurora', desc: 'พื้นหลัง gradient ไล่สี 3 โทน', cls: 'prev-aurora', icon: 'bi-stars', activeColor: '#8b5cf6' },
-            { id: 'warm-paper', name: 'กระดาษครีม', nameEn: 'Warm Paper', desc: 'Organic อบอุ่น ให้ความรู้สึกธรรมชาติ', cls: 'prev-warm-paper', icon: 'bi-journal-text', activeColor: '#b45309' },
-        ]
-    }
-];
+const themeGroups = [{ label: 'ธีมระบบ', themes: [
+    { id: 'ocean', name: 'Aqua Modern', nameEn: 'Aqua Modern', desc: 'ฟ้า สะอาด อ่านง่าย', cls: 'prev-ocean', icon: 'bi-water', activeColor: '#0284c7' },
+    { id: 'nature', name: 'Nature', nameEn: 'Nature', desc: 'เขียว สดชื่น', cls: 'prev-nature', icon: 'bi-tree-fill', activeColor: '#16a34a' },
+    { id: 'sunrise', name: 'Sunrise', nameEn: 'Sunrise', desc: 'ส้ม อบอุ่น', cls: 'prev-sunrise', icon: 'bi-sunrise-fill', activeColor: '#ea580c' },
+    { id: 'violet', name: 'Violet', nameEn: 'Violet', desc: 'ม่วง ทันสมัย', cls: 'prev-violet', icon: 'bi-gem', activeColor: '#7c3aed' },
+    { id: 'slate', name: 'Slate', nameEn: 'Slate', desc: 'เข้ม มินิมอล', cls: 'prev-slate', icon: 'bi-circle-half', activeColor: '#475569' },
+    { id: 'dark-night', name: 'Dark Night', nameEn: 'Dark Night', desc: 'โหมดกลางคืน', cls: 'prev-dark-night', icon: 'bi-moon-stars-fill', activeColor: '#38bdf8' },
+] }];
 
 const allThemes = themeGroups.flatMap(g => g.themes);
 
@@ -33,6 +19,7 @@ export default function ThemePicker({ currentTheme }: { currentTheme: string }) 
     const [active, setActive] = useState(currentTheme);
     const [isPending, startTransition] = useTransition();
     const [msg, setMsg] = useState('');
+    const router = useRouter();
 
     const handleSelect = (id: string) => {
         if (isPending) return;
@@ -43,7 +30,8 @@ export default function ThemePicker({ currentTheme }: { currentTheme: string }) 
             if (res?.error) {
                 setMsg('❌ ' + res.error);
             } else {
-                setMsg('✅ เปลี่ยนธีมเรียบร้อย! รีเฟรชหน้าหลักเพื่อดูผล');
+                setMsg('✅ เปลี่ยนธีมเรียบร้อยแล้ว');
+                router.refresh();
             }
         });
     };
@@ -51,34 +39,45 @@ export default function ThemePicker({ currentTheme }: { currentTheme: string }) 
     const activeTheme = allThemes.find(t => t.id === active);
 
     return (
-        <div className="container py-4" style={{ maxWidth: 980 }}>
-            <div className="d-flex align-items-center gap-3 mb-1 flex-wrap">
-                <h2 className="fw-bold mb-0">
-                    <i className="bi bi-palette-fill me-2 text-primary"></i>
-                    ตั้งค่าธีมหน้าเว็บไซต์
-                </h2>
-                {activeTheme && (
-                    <span className="badge rounded-pill px-3 py-2"
-                        style={{ background: activeTheme.activeColor, color: activeTheme.id === 'mono' ? '#fff' : '#fff', fontSize: '0.78rem' }}>
-                        <i className={`bi ${activeTheme.icon} me-1`}></i>
-                        {activeTheme.nameEn} — กำลังใช้งาน
-                    </span>
-                )}
+        <div className="container py-4" style={{ maxWidth: 1020 }}>
+            {/* Header */}
+            <div className="d-flex align-items-center justify-content-between flex-wrap gap-3 mb-2">
+                <div className="d-flex align-items-center gap-3 flex-wrap">
+                    <h2 className="fw-bold mb-0">
+                        <i className="bi bi-palette-fill me-2 text-primary"></i>
+                        ตั้งค่าธีมหน้าเว็บไซต์
+                    </h2>
+                    {activeTheme && (
+                        <span className="badge rounded-pill px-3 py-2"
+                            style={{ background: activeTheme.activeColor, color: '#fff', fontSize: '0.78rem' }}>
+                            <i className={`bi ${activeTheme.icon} me-1`}></i>
+                            {activeTheme.nameEn} — กำลังใช้งาน
+                        </span>
+                    )}
+                </div>
+                <a href="/" target="_blank" className="btn btn-sm btn-outline-primary rounded-pill px-3">
+                    <i className="bi bi-eye me-1"></i>ดูหน้าบ้าน
+                </a>
             </div>
             <p className="text-muted mb-4 small">
-                คลิกเลือกธีมที่ต้องการ — ผู้ใช้งานหน้าบ้านจะเห็นหน้าตาใหม่หลังรีเฟรชหน้า
+                คลิกเลือกธีม → บันทึกอัตโนมัติ → กด <strong>"ดูหน้าบ้าน"</strong> เพื่อตรวจสอบผล
             </p>
 
             {msg && (
-                <div className={`alert border-0 py-2 px-3 rounded-3 mb-4 small ${msg.startsWith('✅') ? 'alert-success' : 'alert-danger'}`}>
+                <div className={`alert border-0 py-2 px-3 rounded-3 mb-4 small fw-semibold ${msg.startsWith('✅') ? 'alert-success' : 'alert-danger'}`}>
                     {msg}
+                    {msg.startsWith('✅') && (
+                        <a href="/" target="_blank" className="ms-2 link-success fw-bold">
+                            <i className="bi bi-box-arrow-up-right me-1"></i>เปิดหน้าบ้าน
+                        </a>
+                    )}
                 </div>
             )}
 
             {themeGroups.map(group => (
                 <div key={group.label} className="mb-5">
                     <div className="d-flex align-items-center gap-2 mb-3">
-                        <span className="fw-bold text-muted small text-uppercase letter-spacing-1">{group.label}</span>
+                        <span className="fw-bold" style={{ fontSize: '0.9rem' }}>{group.label}</span>
                         <div className="flex-grow-1 border-bottom"></div>
                     </div>
                     <div className="row g-3">
@@ -92,23 +91,26 @@ export default function ThemePicker({ currentTheme }: { currentTheme: string }) 
                                         opacity: isPending ? 0.7 : 1,
                                         borderColor: active === t.id ? t.activeColor : 'transparent',
                                         boxShadow: active === t.id ? `0 0 0 3px ${t.activeColor}44` : undefined,
+                                        transition: 'all 0.2s ease',
                                     }}
                                 >
-                                    <div className="t-prev-header" style={{ padding: '14px 12px' }}>
-                                        <i className={`bi ${t.icon} fs-3 d-block mb-1`}></i>
-                                        <span style={{ fontSize: '0.82rem' }}>{t.name}</span>
+                                    <div className="t-prev-header" style={{ padding: '16px 12px' }}>
+                                        <i className={`bi ${t.icon} fs-2 d-block mb-1`}></i>
+                                        <span style={{ fontSize: '0.85rem', fontWeight: 700 }}>{t.name}</span>
                                     </div>
                                     <div className="t-prev-body" style={{ padding: '8px 10px' }}>
                                         <div className="t-prev-stat mb-1">🫙 น้ำเล็ก: 12</div>
                                         <div className="t-prev-stat">🪣 น้ำใหญ่: 8</div>
                                     </div>
-                                    {active === t.id && (
-                                        <div className="text-center py-1" style={{ background: `${t.activeColor}18` }}>
+                                    <div className="text-center py-2" style={{ background: active === t.id ? `${t.activeColor}18` : '#f8f9fa', minHeight: '30px' }}>
+                                        {active === t.id ? (
                                             <span className="badge rounded-pill px-2" style={{ background: t.activeColor, color: '#fff', fontSize: '0.68rem' }}>
-                                                <i className="bi bi-check2 me-1"></i>ใช้อยู่
+                                                <i className="bi bi-check2-circle me-1"></i>ใช้อยู่
                                             </span>
-                                        </div>
-                                    )}
+                                        ) : (
+                                            <span style={{ fontSize: '0.68rem', color: '#9ca3af' }}>คลิกเพื่อใช้</span>
+                                        )}
+                                    </div>
                                 </div>
                                 <div className="text-center mt-2">
                                     <strong className="small">{t.nameEn}</strong>
@@ -121,9 +123,9 @@ export default function ThemePicker({ currentTheme }: { currentTheme: string }) 
             ))}
 
             {isPending && (
-                <div className="text-center mt-2 text-muted small">
-                    <div className="spinner-border spinner-border-sm text-primary me-2" role="status"></div>
-                    กำลังบันทึก...
+                <div className="position-fixed bottom-0 start-50 translate-middle-x mb-4 shadow-lg rounded-pill px-4 py-2 bg-dark text-white small d-flex align-items-center gap-2" style={{ zIndex: 9999 }}>
+                    <div className="spinner-border spinner-border-sm" role="status"></div>
+                    กำลังบันทึกธีม...
                 </div>
             )}
         </div>

@@ -1,118 +1,166 @@
 import { getOrder } from '@/app/receipt/actions';
+import { getTheme } from '@/app/admin/actions';
 import ReceiptPrintButton from '@/app/receipt/components/ReceiptPrintButton';
 import Link from 'next/link';
 
 export default async function ReceiptPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
-    const order = await getOrder(Number(id));
+    const [order, theme] = await Promise.all([getOrder(Number(id)), getTheme()]);
 
     if (!order) {
-        return <div className="p-5 text-center text-danger">ไม่พบคำสั่งซื้อ</div>;
+        return (
+            <div data-theme={theme} className="theme-page">
+                <div className="container py-5 text-center">
+                    <div style={{ fontSize: '3rem', marginBottom: '1rem' }}>❌</div>
+                    <h4 style={{ color: 'var(--t-heading)' }}>ไม่พบคำสั่งซื้อ</h4>
+                    <Link href="/" className="theme-btn d-inline-flex mt-3">กลับหน้าหลัก</Link>
+                </div>
+            </div>
+        );
     }
 
-    if (order.status !== 'PAID') {
+    if (order.status !== 'PAID' && order.status !== 'COMPLETED') {
         return (
-            <div className="container py-5 text-center">
-                <div className="alert alert-warning shadow-sm border-0 app-card">
-                    <h4 className="alert-heading fw-bold"><i className="bi bi-exclamation-triangle me-2"></i>ไม่สามารถออกใบเสร็จได้</h4>
-                    <p className="mb-0">คำสั่งซื้อนี้ยังไม่ได้รับการยืนยันการชำระเงินจากเจ้าหน้าที่</p>
-                    <hr />
-                    <Link href="/" className="btn btn-primary mt-2">กลับหน้าหลัก</Link>
+            <div data-theme={theme} className="theme-page">
+                <div className="container py-5" style={{ maxWidth: '520px' }}>
+                    <div className="theme-card p-4 text-center">
+                        <div style={{ fontSize: '3rem', marginBottom: '1rem' }}>⏳</div>
+                        <h5 style={{ color: 'var(--t-heading)', fontWeight: 700 }}>ยังออกใบเสร็จไม่ได้</h5>
+                        <p style={{ color: 'var(--t-muted)', fontSize: '0.9rem' }}>
+                            คำสั่งซื้อนี้ยังรอการยืนยันการชำระเงินจากเจ้าหน้าที่
+                        </p>
+                        <Link href="/" className="theme-btn d-inline-flex mt-2">กลับหน้าหลัก</Link>
+                    </div>
                 </div>
             </div>
         );
     }
 
     return (
-        <div className="min-vh-100 bg-light py-5">
-            <div className="container" style={{ maxWidth: '800px' }}>
-                {/* Controls */}
-                <div className="d-flex justify-content-between align-items-center mb-4 d-print-none">
-                    <Link href="/" className="btn btn-outline-secondary">
-                        <i className="bi bi-arrow-left me-2"></i>กลับหน้าหลัก
+        <div data-theme={theme} className="theme-page">
+            <div className="container py-4 d-print-none" style={{ maxWidth: '800px' }}>
+                <div className="d-flex justify-content-between align-items-center mb-3">
+                    <Link href="/" style={{
+                        display: 'inline-flex', alignItems: 'center', gap: '6px',
+                        color: 'var(--t-muted)', textDecoration: 'none', fontSize: '0.88rem',
+                        fontWeight: 600, padding: '0.4rem 1rem',
+                        border: '1px solid var(--t-border)', borderRadius: '50px',
+                        background: 'var(--t-surface)',
+                    }}>
+                        <i className="bi bi-arrow-left"></i> กลับหน้าหลัก
                     </Link>
-                    <ReceiptPrintButton />
+                    <ReceiptPrintButton orderId={order.id} />
                 </div>
+            </div>
 
-                {/* Receipt Paper */}
-                <div className="card border-0 shadow-sm p-5 bg-white position-relative overflow-hidden">
-                    {/* Watermark/Decor */}
-                    <div className="position-absolute top-0 start-0 w-100 h-2 bg-primary"></div>
+            {/* Receipt Paper */}
+            <div className="container pb-5" style={{ maxWidth: '800px' }}>
+                <div style={{
+                    background: '#fff',
+                    borderRadius: '16px',
+                    boxShadow: '0 4px 24px rgba(0,0,0,0.10)',
+                    overflow: 'hidden',
+                }}>
+                    {/* Top color bar */}
+                    <div style={{ height: '6px', background: 'var(--t-hero-bg)' }}></div>
 
-                    {/* Header */}
-                    <div className="text-center mb-5">
-                        <div className="mb-3">
-                            <i className="bi bi-droplet-fill text-primary display-4"></i>
-                        </div>
-                        <h2 className="fw-bold text-primary mb-1">ใบเสร็จรับเงิน</h2>
-                        <h5 className="text-muted">RECEIPT</h5>
-                        <p className="text-muted small mt-2">
-                            สวัสดิการสำนักวิทยาการสารสนเทศ สำนักงานศาลปกครอง
-                        </p>
-                    </div>
-
-                    <div className="row mb-4">
-                        <div className="col-6">
-                            <h6 className="fw-bold text-secondary text-uppercase small">ข้อมูลผู้สั่ง (Customer)</h6>
-                            <p className="fw-bold mb-0 text-dark">{order.member.name}</p>
-                            <p className="text-muted small mb-0">{order.member.group.name}</p>
-                        </div>
-                        <div className="col-6 text-end">
-                            <h6 className="fw-bold text-secondary text-uppercase small">เลขที่ใบเสร็จ (Receipt No)</h6>
-                            <p className="fw-bold mb-0 text-dark">RC-{order.id.toString().padStart(6, '0')}</p>
-                            <p className="text-muted small mb-0">วันที่: {new Date(order.createdAt).toLocaleDateString("th-TH")}</p>
-                            <p className="text-muted small mb-0">รอบ: {order.round ? order.round.roundName : '-'}</p>
-                        </div>
-                    </div>
-
-                    {/* Table */}
-                    <div className="table-responsive mb-4">
-                        <table className="table table-bordered border-light table-striped">
-                            <thead className="table-primary text-center">
-                                <tr>
-                                    <th style={{ width: '10%' }}>#</th>
-                                    <th className="text-start">รายการ (Description)</th>
-                                    <th style={{ width: '15%' }}>จำนวน (Qty)</th>
-                                    <th style={{ width: '20%' }}>ราคา (@Price)</th>
-                                    <th style={{ width: '20%' }}>รวม (Total)</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {order.items.map((item, index) => (
-                                    <tr key={index}>
-                                        <td className="text-center">{index + 1}</td>
-                                        <td>{item.product.name}</td>
-                                        <td className="text-center">{item.quantity}</td>
-                                        <td className="text-end">{item.price.toLocaleString()}</td>
-                                        <td className="text-end">{(item.quantity * item.price).toLocaleString()}</td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                            <tfoot className="table-light">
-                                <tr>
-                                    <td colSpan={4} className="text-end fw-bold">ยอดรวมสุทธิ (Grand Total)</td>
-                                    <td className="text-end fw-bold text-primary fs-5">฿{order.total.toLocaleString()}</td>
-                                </tr>
-                            </tfoot>
-                        </table>
-                    </div>
-
-                    {/* Payment Info */}
-                    <div className="border rounded p-3 bg-light mb-5">
-                        <div className="d-flex align-items-center">
-                            <i className="bi bi-check-circle-fill text-success fs-3 me-3"></i>
-                            <div>
-                                <h6 className="fw-bold mb-0 text-success">ชำระเงินเรียบร้อยแล้ว (Paid)</h6>
-                                <small className="text-muted">ขอบคุณที่ใช้บริการของเรา</small>
+                    <div style={{ padding: '2.5rem 2.5rem 2rem' }}>
+                        {/* Header */}
+                        <div className="text-center mb-4">
+                            <div style={{ fontSize: '2.8rem', marginBottom: '0.5rem' }}>💧</div>
+                            <h2 style={{ fontWeight: 800, color: 'var(--t-heading)', marginBottom: '2px', letterSpacing: '-0.5px' }}>
+                                ใบเสร็จรับเงิน
+                            </h2>
+                            <div style={{ color: '#94a3b8', fontSize: '0.78rem', fontWeight: 600, letterSpacing: '2px', marginBottom: '4px' }}>
+                                OFFICIAL RECEIPT
+                            </div>
+                            <div style={{ color: '#64748b', fontSize: '0.82rem' }}>
+                                สวัสดิการสำนักวิทยาการสารสนเทศ · สำนักงานศาลปกครอง
                             </div>
                         </div>
-                    </div>
 
-                    {/* Footer */}
-                    <div className="text-center text-muted small mt-5">
-                        <hr />
-                        <p className="mb-1">เอกสารนี้เป็นหลักฐานการชำระเงินที่ออกโดยระบบอิเล็กทรอนิกส์</p>
-                        <p>© {new Date().getFullYear()} Water Ordering System</p>
+                        {/* Divider */}
+                        <div style={{ height: '1px', background: 'linear-gradient(90deg, transparent, #e2e8f0, transparent)', margin: '1.5rem 0' }}></div>
+
+                        {/* Info Row */}
+                        <div className="row mb-4">
+                            <div className="col-6">
+                                <div style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '6px' }}>
+                                    ข้อมูลผู้สั่งซื้อ
+                                </div>
+                                <div style={{ fontWeight: 700, fontSize: '1rem', color: '#1e293b' }}>{order.member.name}</div>
+                                <div style={{ fontSize: '0.82rem', color: '#64748b', marginTop: '2px' }}>{order.member.group.name}</div>
+                            </div>
+                            <div className="col-6 text-end">
+                                <div style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '6px' }}>
+                                    เลขที่ใบเสร็จ
+                                </div>
+                                <div style={{ fontWeight: 800, fontSize: '1rem', color: 'var(--t-primary)' }}>
+                                    RC-{order.id.toString().padStart(6, '0')}
+                                </div>
+                                <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '2px' }}>
+                                    {new Date(order.createdAt).toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' })}
+                                </div>
+                                {order.round && (
+                                    <div style={{ fontSize: '0.78rem', color: '#94a3b8', marginTop: '2px' }}>
+                                        รอบ: {order.round.roundName}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Items Table */}
+                        <div style={{ borderRadius: '10px', overflow: 'hidden', border: '1px solid #e2e8f0', marginBottom: '1.5rem' }}>
+                            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }}>
+                                <thead>
+                                    <tr style={{ background: 'var(--t-hero-bg)', color: '#fff' }}>
+                                        <th style={{ padding: '10px 14px', fontWeight: 700, width: '8%', textAlign: 'center' }}>#</th>
+                                        <th style={{ padding: '10px 14px', fontWeight: 700, textAlign: 'left' }}>รายการ</th>
+                                        <th style={{ padding: '10px 14px', fontWeight: 700, textAlign: 'center', width: '12%' }}>จำนวน</th>
+                                        <th style={{ padding: '10px 14px', fontWeight: 700, textAlign: 'right', width: '18%' }}>ราคา/ชิ้น</th>
+                                        <th style={{ padding: '10px 14px', fontWeight: 700, textAlign: 'right', width: '18%' }}>รวม</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {order.items.map((item, index) => (
+                                        <tr key={index} style={{ borderTop: '1px solid #f1f5f9', background: index % 2 === 0 ? '#fff' : '#f8fafc' }}>
+                                            <td style={{ padding: '10px 14px', textAlign: 'center', color: '#94a3b8' }}>{index + 1}</td>
+                                            <td style={{ padding: '10px 14px', color: '#1e293b', fontWeight: 500 }}>{item.product.name}</td>
+                                            <td style={{ padding: '10px 14px', textAlign: 'center', color: '#475569' }}>{item.quantity}</td>
+                                            <td style={{ padding: '10px 14px', textAlign: 'right', color: '#475569' }}>฿{item.price.toLocaleString()}</td>
+                                            <td style={{ padding: '10px 14px', textAlign: 'right', fontWeight: 600, color: '#1e293b' }}>฿{(item.quantity * item.price).toLocaleString()}</td>
+                                        </tr>
+                                    ))}
+                                    <tr style={{ borderTop: '2px solid #e2e8f0', background: '#f8fafc' }}>
+                                        <td colSpan={4} style={{ padding: '12px 14px', textAlign: 'right', fontWeight: 700, color: '#475569' }}>
+                                            ยอดรวมสุทธิ
+                                        </td>
+                                        <td style={{ padding: '12px 14px', textAlign: 'right', fontWeight: 800, fontSize: '1.15rem', color: 'var(--t-primary)' }}>
+                                            ฿{order.total.toLocaleString()}
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        {/* Paid stamp */}
+                        <div style={{
+                            display: 'flex', alignItems: 'center', gap: '12px',
+                            background: '#f0fdf4', border: '1px solid #86efac',
+                            borderRadius: '10px', padding: '1rem 1.25rem', marginBottom: '2rem',
+                        }}>
+                            <div style={{ fontSize: '1.8rem' }}>✅</div>
+                            <div>
+                                <div style={{ fontWeight: 700, color: '#14532d', fontSize: '0.95rem' }}>ชำระเงินเรียบร้อยแล้ว</div>
+                                <div style={{ fontSize: '0.78rem', color: '#16a34a' }}>ขอบคุณที่ใช้บริการระบบสั่งน้ำดื่ม</div>
+                            </div>
+                        </div>
+
+                        {/* Footer */}
+                        <div style={{ textAlign: 'center', borderTop: '1px dashed #e2e8f0', paddingTop: '1.25rem', color: '#94a3b8', fontSize: '0.75rem' }}>
+                            <p style={{ marginBottom: '4px' }}>เอกสารนี้เป็นหลักฐานการชำระเงินที่ออกโดยระบบอิเล็กทรอนิกส์</p>
+                            <p style={{ margin: 0 }}>© {new Date().getFullYear()} ระบบสั่งน้ำดื่ม · สำนักงานศาลปกครอง</p>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -120,10 +168,9 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
             <style>{`
                 @media print {
                     .d-print-none { display: none !important; }
-                    .bg-light { background-color: white !important; }
-                    .shadow-sm { box-shadow: none !important; }
-                    .card { border: none !important; }
-                    body { -webkit-print-color-adjust: exact; }
+                    body { background: white !important; }
+                    [data-theme] { background: white !important; }
+                    .theme-page { background: white !important; }
                 }
             `}</style>
         </div>

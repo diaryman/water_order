@@ -1,22 +1,21 @@
 import type { Metadata } from "next";
-import { Prompt } from "next/font/google";
+import { IBM_Plex_Sans_Thai } from "next/font/google";
 import "bootstrap/dist/css/bootstrap.min.css";
 import "./globals.css";
 import "./themes.css";
 import "bootstrap-icons/font/bootstrap-icons.css";
 import BootstrapClient from "./components/BootstrapClient";
-import Chatbot from "./components/Chatbot";
-
+import ContextualChatbot from "./components/ContextualChatbot";
 import { ToastProvider } from "./components/ToastProvider";
 
-const prompt = Prompt({
-  weight: ['300', '400', '500', '700'],
+const ibmPlexThai = IBM_Plex_Sans_Thai({
+  weight: ["400", "500", "600", "700"],
   subsets: ["latin", "thai"],
-  variable: "--font-prompt",
+  variable: "--font-plex-thai",
 });
 
 export const metadata: Metadata = {
-  title: "ระบบสั่งน้ำดื่ม - สำนักวิทยาการสารสนเทศ",
+  title: "ระบบสั่งน้ำดื่ม - สวัสดิการสำนักวิทยาการสารสนเทศ",
   description: "สวัสดิการสำนักวิทยาการสารสนเทศ สำนักงานศาลปกครอง",
 };
 
@@ -27,11 +26,11 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="th">
-      <body className={prompt.className}>
+      <body className={ibmPlexThai.className}>
         <ToastProvider>
           {children}
         </ToastProvider>
-        <Chatbot />
+        <ContextualChatbot />
         <BootstrapClient />
       </body>
     </html>
