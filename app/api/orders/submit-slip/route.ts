@@ -62,31 +62,6 @@ export async function POST(request: NextRequest) {
         if (verifiedTransRef) dupOr.push({ transRef: verifiedTransRef });
         if (verifiedQrHash) dupOr.push({ qrHash: verifiedQrHash });
 
-        const duplicateSlip = await prisma.slipRecord.findFirst({
-            where: {
-                OR: dupOr,
-                order: { status: { not: 'CANCELLED' } },
-                orderId: { not: parsedOrderId },
-            },
-        });
-        if (duplicateSlip) {
-            return NextResponse.json({ error: `สลิปนี้ถูกใช้งานในออเดอร์ #${duplicateSlip.orderId} แล้ว` }, { status: 409 });
-        }
-
-        // ทำให้การกดส่งซ้ำจากหน้าเดิมเป็น idempotent
-        const existingForOrder = await prisma.slipRecord.findFirst({
-            where: { orderId: parsedOrderId, url: slipUrl },
-            orderBy: { id: 'desc' },
-        });
-        if (existingForOrder) {
-            return NextResponse.json({
-                success: true,
-                status: order.status === 'PAID' ? 'PAID' : 'SLIP_REVIEW',
-                isAutoApproved: order.status === 'PAID',
-                duplicateSubmission: true,
-            });
-        }
-
         const parsedAmount = amount ? Number(amount) : null;
 
         const newStatus = canAutoApprove ? 'PAID' : 'SLIP_REVIEW';
@@ -94,7 +69,33 @@ export async function POST(request: NextRequest) {
             ? 'แนบสลิปชำระเงินและระบบ AI ตรวจสอบยอดตรง อนุมัติอัตโนมัติ'
             : 'แนบสลิปชำระเงินผ่านระบบ รอแอดมินตรวจสอบ';
 
-        await prisma.$transaction(async (tx) => {
+        const submissionResult = await prisma.$transaction(async (tx) => {
+            // Serialize duplicate checks with SQLite's database-wide write lock.
+            await tx.$executeRaw`UPDATE "Order" SET "status" = "status" WHERE "id" = ${parsedOrderId}`;
+            const currentOrder = await tx.order.findUnique({ where: { id: parsedOrderId } });
+            if (!currentOrder || currentOrder.memberId !== member.id || !['PENDING', 'SLIP_REVIEW'].includes(currentOrder.status)) {
+                return { type: 'status-changed' as const };
+            }
+
+            const duplicateSlip = await tx.slipRecord.findFirst({
+                where: {
+                    OR: dupOr,
+                    order: { status: { not: 'CANCELLED' } },
+                    orderId: { not: parsedOrderId },
+                },
+            });
+            if (duplicateSlip) {
+                return { type: 'duplicate' as const, orderId: duplicateSlip.orderId };
+            }
+
+            const existingForOrder = await tx.slipRecord.findFirst({
+                where: { orderId: parsedOrderId, url: slipUrl },
+                orderBy: { id: 'desc' },
+            });
+            if (existingForOrder) {
+                return { type: 'already-submitted' as const };
+            }
+
             await tx.slipRecord.create({
                 data: {
                     orderId: parsedOrderId,
@@ -108,23 +109,43 @@ export async function POST(request: NextRequest) {
                 },
             });
 
-            await tx.order.update({
-                where: { id: parsedOrderId },
+            const updated = await tx.order.updateMany({
+                where: { id: parsedOrderId, memberId: member.id, status: currentOrder.status },
                 data: {
                     status: newStatus,
                     slipUrl: slipUrl,
                 },
             });
+            if (updated.count !== 1) throw new Error('สถานะออเดอร์เปลี่ยนแล้ว กรุณาโหลดหน้าใหม่');
 
             await tx.orderStatusHistory.create({
                 data: {
                     orderId: parsedOrderId,
-                    fromStatus: order.status,
+                    fromStatus: currentOrder.status,
                     toStatus: newStatus,
                     reason: reasonText,
                 },
             });
+
+            return { type: 'submitted' as const };
         });
+
+        if (submissionResult.type === 'duplicate') {
+            return NextResponse.json({
+                error: `สลิปนี้ถูกใช้งานในออเดอร์ #${submissionResult.orderId} แล้ว`,
+            }, { status: 409 });
+        }
+        if (submissionResult.type === 'status-changed') {
+            return NextResponse.json({ error: 'สถานะออเดอร์เปลี่ยนแล้ว กรุณาโหลดหน้าใหม่' }, { status: 409 });
+        }
+        if (submissionResult.type === 'already-submitted') {
+            return NextResponse.json({
+                success: true,
+                status: order.status === 'PAID' ? 'PAID' : 'SLIP_REVIEW',
+                isAutoApproved: order.status === 'PAID',
+                duplicateSubmission: true,
+            });
+        }
 
         try {
             const [allAdmins, member] = await Promise.all([

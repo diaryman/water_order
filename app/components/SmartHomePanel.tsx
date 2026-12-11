@@ -6,6 +6,12 @@ import Link from 'next/link';
 import { getGroups, getMemberOrders } from '@/app/actions';
 import { getAuthenticatedMember, logoutMember } from '@/app/member-auth-actions';
 import PickupPassModal from './PickupPassModal';
+import {
+  getFunctionalStorageItem,
+  hasFunctionalStorageConsent,
+  removeBrowserStorageItem,
+  setFunctionalStorageItem,
+} from '@/lib/browser-consent';
 
 type RoundInfo = {
   id: number;
@@ -72,6 +78,7 @@ export default function SmartHomePanel({ round }: { round: RoundInfo }) {
   const [showPickupPass, setShowPickupPass] = useState(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [notificationPermission, setNotificationPermission] = useState<'unsupported' | NotificationPermission>('default');
+  const [functionalConsent, setFunctionalConsent] = useState(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -79,24 +86,49 @@ export default function SmartHomePanel({ round }: { round: RoundInfo }) {
   }, []);
 
   useEffect(() => {
+    const updateConsent = (event?: Event) => {
+      const selected = event
+        ? (event as CustomEvent<{ functional: boolean }>).detail.functional
+        : hasFunctionalStorageConsent();
+      setFunctionalConsent(selected);
+    };
+    updateConsent();
+    window.addEventListener('water-cookie-consent-changed', updateConsent);
+    return () => window.removeEventListener('water-cookie-consent-changed', updateConsent);
+  }, []);
+
+  useEffect(() => {
+    if (!functionalConsent) {
+      setFavorites([]);
+      setNotificationsEnabled(false);
+      return;
+    }
     try {
-      const saved = JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]');
+      const saved = JSON.parse(getFunctionalStorageItem(FAVORITES_KEY) || '[]');
       if (Array.isArray(saved)) setFavorites(saved.slice(0, 5));
-    } catch {
-      localStorage.removeItem(FAVORITES_KEY);
+      setNotificationsEnabled(
+        'Notification' in window
+        && Notification.permission === 'granted'
+        && getFunctionalStorageItem(NOTIFICATION_KEY) === 'true',
+      );
+    } catch (error) {
+      console.error('Failed to load browser preferences:', error);
     }
     if (!('Notification' in window)) {
       setNotificationPermission('unsupported');
       return;
     }
     setNotificationPermission(Notification.permission);
-    setNotificationsEnabled(Notification.permission === 'granted' && localStorage.getItem(NOTIFICATION_KEY) === 'true');
-  }, []);
+  }, [functionalConsent]);
 
   useEffect(() => {
     async function loadRememberedUser() {
-      const groupId = Number(localStorage.getItem('water_selectedGroupId'));
-      const memberId = Number(localStorage.getItem('water_selectedMemberId'));
+      if (!functionalConsent) {
+        setLoading(false);
+        return;
+      }
+      const groupId = Number(getFunctionalStorageItem('water_selectedGroupId'));
+      const memberId = Number(getFunctionalStorageItem('water_selectedMemberId'));
       if (!groupId || !memberId) {
         setLoading(false);
         return;
@@ -119,14 +151,14 @@ export default function SmartHomePanel({ round }: { round: RoundInfo }) {
         const orders = await getMemberOrders(round?.id);
         setLatestOrder((orders[0] as LatestOrder | undefined) || null);
       } catch {
-        localStorage.removeItem('water_selectedGroupId');
-        localStorage.removeItem('water_selectedMemberId');
+        removeBrowserStorageItem('water_selectedGroupId');
+        removeBrowserStorageItem('water_selectedMemberId');
       } finally {
         setLoading(false);
       }
     }
     loadRememberedUser();
-  }, [round?.id]);
+  }, [functionalConsent, round?.id]);
 
   useEffect(() => {
     if (!profile || !notificationsEnabled || notificationPermission !== 'granted') return;
@@ -136,7 +168,7 @@ export default function SmartHomePanel({ round }: { round: RoundInfo }) {
       const newest = (orders[0] as LatestOrder | undefined) || null;
       if (!newest) return;
       const statusKey = `water_last_order_status_${newest.id}`;
-      const previousStatus = localStorage.getItem(statusKey);
+      const previousStatus = functionalConsent ? getFunctionalStorageItem(statusKey) : null;
       if (previousStatus && previousStatus !== newest.status) {
         const label = STATUS_STEPS[statusIndex(newest.status)]?.label || 'อัปเดตแล้ว';
         new Notification(`ออเดอร์ #${newest.id} ${label}`, {
@@ -144,29 +176,31 @@ export default function SmartHomePanel({ round }: { round: RoundInfo }) {
           icon: '/favicon.ico',
         });
       }
-      localStorage.setItem(statusKey, newest.status);
+      if (functionalConsent) setFunctionalStorageItem(statusKey, newest.status);
       setLatestOrder(newest);
     };
     refresh().catch(() => undefined);
     const timer = window.setInterval(() => refresh().catch(() => undefined), 60_000);
     return () => window.clearInterval(timer);
-  }, [memberAuthenticated, notificationPermission, notificationsEnabled, profile, round?.id]);
+  }, [functionalConsent, memberAuthenticated, notificationPermission, notificationsEnabled, profile, round?.id]);
 
   const countdown = useMemo(() => formatCountdown(round?.endDate || null, now), [round?.endDate, now]);
   const currentStatusIndex = latestOrder ? statusIndex(latestOrder.status) : 0;
 
   const openOrderDraft = useCallback((cart: Record<number, number>) => {
     if (!profile || !round?.isAcceptingOrders) return;
-    sessionStorage.setItem('water_order_draft_v1', JSON.stringify({
-      step: 1,
-      selectedGroupId: profile.groupId,
-      selectedMemberId: profile.memberId,
-      cart,
-      uploadedSlips: [],
-      savedAt: Date.now(),
-    }));
+    if (functionalConsent) {
+      setFunctionalStorageItem('water_order_draft_v1', JSON.stringify({
+        step: 1,
+        selectedGroupId: profile.groupId,
+        selectedMemberId: profile.memberId,
+        cart,
+        uploadedSlips: [],
+        savedAt: Date.now(),
+      }), 'session');
+    }
     router.push('/order');
-  }, [profile, round?.isAcceptingOrders, router]);
+  }, [functionalConsent, profile, round?.isAcceptingOrders, router]);
 
   const reorder = () => {
     if (!latestOrder) return;
@@ -175,7 +209,7 @@ export default function SmartHomePanel({ round }: { round: RoundInfo }) {
 
   const persistFavorites = (next: SavedPreset[]) => {
     setFavorites(next);
-    localStorage.setItem(FAVORITES_KEY, JSON.stringify(next));
+    if (functionalConsent) setFunctionalStorageItem(FAVORITES_KEY, JSON.stringify(next));
   };
 
   const saveFavorite = () => {
@@ -195,7 +229,7 @@ export default function SmartHomePanel({ round }: { round: RoundInfo }) {
   const toggleNotifications = async () => {
     if (!('Notification' in window)) return;
     if (notificationsEnabled) {
-      localStorage.setItem(NOTIFICATION_KEY, 'false');
+      if (functionalConsent) setFunctionalStorageItem(NOTIFICATION_KEY, 'false');
       setNotificationsEnabled(false);
       return;
     }
@@ -203,15 +237,15 @@ export default function SmartHomePanel({ round }: { round: RoundInfo }) {
     setNotificationPermission(permission);
     const enabled = permission === 'granted';
     setNotificationsEnabled(enabled);
-    localStorage.setItem(NOTIFICATION_KEY, String(enabled));
+    if (functionalConsent) setFunctionalStorageItem(NOTIFICATION_KEY, String(enabled));
     if (enabled) new Notification('เปิดการแจ้งเตือนแล้ว', { body: 'ระบบจะแจ้งเมื่อสถานะออเดอร์ของคุณเปลี่ยนแปลง', icon: '/favicon.ico' });
   };
 
   const forgetProfile = async () => {
     await logoutMember();
-    localStorage.removeItem('water_selectedGroupId');
-    localStorage.removeItem('water_selectedMemberId');
-    sessionStorage.removeItem('water_order_draft_v1');
+    removeBrowserStorageItem('water_selectedGroupId');
+    removeBrowserStorageItem('water_selectedMemberId');
+    removeBrowserStorageItem('water_order_draft_v1', 'session');
     setProfile(null);
     setLatestOrder(null);
     setMemberAuthenticated(false);
@@ -267,10 +301,10 @@ export default function SmartHomePanel({ round }: { round: RoundInfo }) {
             {!memberAuthenticated ? (
               <div className="text-center py-2">
                 <p className="small mb-2" style={{ color: 'var(--w-ink-muted)' }}>
-                  ยืนยัน PIN เพื่อดูสถานะและประวัติออเดอร์ของ {profile.memberName}
+                  ยืนยันตัวตน เพื่อดูสถานะและประวัติออเดอร์ของ {profile.memberName}
                 </p>
                 <Link href="/my-orders" className="app-btn-outline w-100" style={{ padding: '0.42rem 0.7rem', fontSize: '0.8rem' }}>
-                  ยืนยัน PIN เพื่อดูออเดอร์
+                  ยืนยันตัวตน เพื่อดูออเดอร์
                 </Link>
               </div>
             ) : latestOrder ? (

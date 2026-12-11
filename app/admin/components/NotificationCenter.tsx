@@ -6,6 +6,7 @@ import { useNotifications } from '@/app/admin/hooks/useNotifications';
 import { formatDistanceToNow } from 'date-fns';
 import { th } from 'date-fns/locale';
 import { playNotificationSound, showDesktopNotification, requestNotificationPermission } from '@/app/admin/utils/notificationSound';
+import { getFunctionalStorageItem } from '@/lib/browser-consent';
 
 interface NotificationCenterProps {
   adminId: number | null;
@@ -34,7 +35,7 @@ export default function NotificationCenter({ adminId }: NotificationCenterProps)
     const newUnread = notifications.filter(n => !n.isRead && !seenNotificationIds.current.has(n.id));
     notifications.forEach(n => seenNotificationIds.current.add(n.id));
     if (newUnread.length > 0) {
-      const prefs = localStorage.getItem(`notif_prefs_${adminId}`);
+      const prefs = getFunctionalStorageItem(`notif_prefs_${adminId}`);
       const preferences = prefs ? JSON.parse(prefs) : { enableSound: true, enableDesktop: true };
 
       if (preferences.enableSound) {

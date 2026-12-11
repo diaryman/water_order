@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { chatbotVerifySlip } from '@/app/chatbot-actions';
 import { useToast } from '@/app/components/ToastProvider';
 
@@ -28,18 +29,28 @@ type PromptPayConfig = {
     accountName: string;
 };
 
+type PaymentMethod = {
+    id: number;
+    bankName: string;
+    accountName: string;
+    accountNumber: string;
+};
+
 export default function PaymentClient({
     order,
     theme,
-    promptPayConfig = { promptpayId: '1340390001991', accountName: 'นายฑีภากรณ์ สำเภา' }
+    promptPayConfig,
+    paymentMethods,
 }: {
     order: Order;
     theme: string;
-    promptPayConfig?: PromptPayConfig;
+    promptPayConfig: PromptPayConfig;
+    paymentMethods: PaymentMethod[];
 }) {
     const promptpayIdFormatted = promptPayConfig.promptpayId.length === 13
         ? `${promptPayConfig.promptpayId.slice(0, 1)}-${promptPayConfig.promptpayId.slice(1, 5)}-${promptPayConfig.promptpayId.slice(5, 10)}-${promptPayConfig.promptpayId.slice(10, 12)}-${promptPayConfig.promptpayId.slice(12)}`
         : promptPayConfig.promptpayId;
+    const hasPaymentChannel = Boolean(promptPayConfig.promptpayId) || paymentMethods.length > 0;
     const { error: showError } = useToast();
     const [countdown, setCountdown] = useState(QR_EXPIRE_SECONDS);
     const [qrExpired, setQrExpired] = useState(false);
@@ -89,6 +100,10 @@ export default function PaymentClient({
     const handleUploadSlip = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
         if (!file) return;
+        if (!hasPaymentChannel) {
+            showError('ยังไม่มีช่องทางชำระเงินที่พร้อมใช้งาน กรุณาติดต่อผู้ดูแลระบบ');
+            return;
+        }
 
         setUploading(true);
         setAnalyzing(true);
@@ -289,7 +304,21 @@ export default function PaymentClient({
                 </div>
             </div>
 
-            {/* Krungthai QR Card */}
+            {!promptPayConfig.promptpayId && (
+                <div style={{
+                    background: '#fff7ed',
+                    border: '1px solid #fed7aa',
+                    borderRadius: '12px',
+                    padding: '14px 16px',
+                    marginBottom: '14px',
+                    color: '#9a3412',
+                    fontSize: '13px',
+                }} role="status">
+                    ยังไม่ได้ตั้งค่าบัญชี PromptPay กรุณาใช้บัญชีโอนเงินด้านล่าง หรือสอบถามผู้ดูแลระบบก่อนชำระเงิน
+                </div>
+            )}
+
+            {promptPayConfig.promptpayId && (
             <div style={{
                 background: 'white',
                 borderRadius: '16px',
@@ -371,12 +400,12 @@ export default function PaymentClient({
                                 </button>
                             </div>
                         ) : (
-                            /* eslint-disable-next-line @next/next/no-img-element */
-                            <img
+                            <Image
                                 src={`/api/payment/qr?orderId=${order.id}${refreshKey > 0 ? `&v=${refreshKey}` : ''}`}
                                 alt="PromptPay QR Code"
                                 width={200}
                                 height={200}
+                                unoptimized
                                 style={{ display: 'block', imageRendering: 'pixelated' }}
                             />
                         )}
@@ -424,6 +453,38 @@ export default function PaymentClient({
                     </div>
                 </div>
             </div>
+            )}
+
+            {paymentMethods.length > 0 && (
+                <div style={{
+                    background: 'white',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '12px',
+                    padding: '14px 16px',
+                    marginBottom: '14px',
+                }}>
+                    <div style={{ fontSize: '13px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
+                        ช่องทางโอนเงิน
+                    </div>
+                    {paymentMethods.map(method => (
+                        <div key={method.id} style={{ padding: '8px 0', borderTop: '1px solid #f1f5f9' }}>
+                            <div style={{ fontSize: '12px', fontWeight: 700, color: '#1d4ed8' }}>{method.bankName}</div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', alignItems: 'center' }}>
+                                <span style={{ fontSize: '12px', color: '#334155' }}>
+                                    {method.accountName} · {method.accountNumber}
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => navigator.clipboard.writeText(method.accountNumber)}
+                                    style={{ border: 0, background: 'transparent', color: '#1d4ed8', fontSize: '12px', whiteSpace: 'nowrap' }}
+                                >
+                                    คัดลอกเลขบัญชี
+                                </button>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            )}
 
             {/* Action Buttons */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '14px' }}>
@@ -455,7 +516,7 @@ export default function PaymentClient({
                         />
                         <button
                             onClick={() => fileRef.current?.click()}
-                            disabled={uploading}
+                            disabled={uploading || !hasPaymentChannel}
                             style={{
                                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
                                 background: uploading ? '#93c5fd' : 'linear-gradient(180deg, #2563eb 0%, #1d4ed8 100%)',
@@ -465,7 +526,7 @@ export default function PaymentClient({
                                 boxShadow: '0 4px 14px rgba(29,78,216,0.4)',
                             }}
                         >
-                            {uploading ? '⏳ กำลังอัพโหลด...' : '📎 แนบสลิปการโอน'}
+                            {uploading ? '⏳ กำลังอัพโหลด...' : hasPaymentChannel ? '📎 แนบสลิปการโอน' : 'ไม่มีช่องทางชำระเงิน'}
                         </button>
                     </>
                 ) : (
@@ -476,10 +537,12 @@ export default function PaymentClient({
                             borderRadius: '12px', padding: '12px', marginBottom: '10px',
                         }}>
                             <div style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 600, marginBottom: '8px' }}>สลิปที่แนบ</div>
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
+                            <Image
                                 src={uploadedSlip}
                                 alt="slip"
+                                width={600}
+                                height={360}
+                                unoptimized
                                 style={{ width: '100%', maxHeight: '180px', objectFit: 'contain', borderRadius: '8px', marginBottom: '8px' }}
                             />
                             {analyzing && (

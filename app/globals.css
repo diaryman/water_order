@@ -182,6 +182,7 @@ h1, h2, h3, h4, h5, h6 {
   .app-metric-cell:last-child {
     border-bottom: none;
   }
+
 }
 
 .app-segmented {
@@ -308,6 +309,101 @@ h1, h2, h3, h4, h5, h6 {
   border-radius: 50%;
   background: #16a34a;
   display: inline-block;
+}
+
+.chatbot-shell {
+  position: fixed;
+  right: 1.25rem;
+  bottom: calc(1.25rem + env(safe-area-inset-bottom));
+  z-index: 1060;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding: 0;
+  pointer-events: none;
+}
+
+.chatbot-shell > * {
+  pointer-events: auto;
+}
+
+.chatbot-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(370px, calc(100vw - 20px));
+  height: min(560px, calc(100dvh - 100px - env(safe-area-inset-bottom)));
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  border-radius: 18px;
+}
+
+.chatbot-launcher {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0.7rem 1rem;
+  color: #fff;
+  background: #0f172a;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.24);
+  font-size: 0.86rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.chatbot-launcher:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.3);
+}
+
+.chatbot-launcher:focus-visible,
+.chatbot-minimize-btn:focus-visible {
+  outline: 3px solid #38bdf8;
+  outline-offset: 3px;
+}
+
+.chatbot-minimize-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.chatbot-minimize-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+@media (max-width: 575.98px) {
+  .chatbot-shell {
+    right: 0.65rem;
+    bottom: calc(0.65rem + env(safe-area-inset-bottom));
+  }
+
+  .chatbot-shell-order {
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+
+  .chatbot-panel {
+    width: calc(100vw - 20px);
+    height: min(560px, calc(100dvh - 92px - env(safe-area-inset-bottom)));
+    max-height: calc(100dvh - 92px - env(safe-area-inset-bottom));
+  }
+
+  .chatbot-launcher {
+    min-width: 46px;
+    min-height: 46px;
+  }
 }
 
 @media print {

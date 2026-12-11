@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
+import Image from 'next/image';
 
 type PickupPassModalProps = {
   order: {
@@ -50,7 +51,7 @@ export default function PickupPassModal({ order, memberName, groupName, onClose 
         <p>แสดง QR Code นี้ให้เจ้าหน้าที่เมื่อมารับสินค้า</p>
 
         <div className="pickup-pass-qr">
-          {qrUrl ? <img src={qrUrl} alt={`QR Code สำหรับออเดอร์ ${order.id}`} /> : <span className="spinner-border text-primary" role="status"></span>}
+          {qrUrl ? <Image src={qrUrl} alt={`QR Code สำหรับออเดอร์ ${order.id}`} width={320} height={320} unoptimized /> : <span className="spinner-border text-primary" role="status"></span>}
         </div>
         <strong className="pickup-pass-number">ออเดอร์ #{order.id}</strong>
 

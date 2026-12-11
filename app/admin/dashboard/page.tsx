@@ -4,7 +4,8 @@ import { useEffect, useState, Suspense, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import Image from 'next/image';
-import { getDashboardStats, getAdminOrders } from '@/app/admin/actions';
+import { getDashboardStats } from '@/app/admin/actions';
+import { loadAllAdminOrders } from '@/app/admin/utils/loadAllAdminOrders';
 import { getRounds } from '@/app/actions';
 import SearchFilter from '@/app/admin/components/SearchFilter';
 import DashboardStats from './DashboardStats';
@@ -20,6 +21,7 @@ type DashboardData = {
     totalLarge: number;
     recentOrders: any[];
     pendingQueue: any[];
+    pendingQueueTotal: number;
     summaryCounts: {
         pendingCount: number;
         slipReviewCount: number;
@@ -77,7 +79,7 @@ const DashboardContent = () => {
     const handleExport = async () => {
         setExporting(true);
         try {
-            const allRoundOrders = await getAdminOrders(Number(selectedRound));
+            const allRoundOrders = await loadAllAdminOrders(Number(selectedRound));
             const roundObj = rounds.find(r => r.id === Number(selectedRound));
             const name = roundObj ? `orders_${roundObj.roundName}` : 'orders_all_rounds';
             exportOrdersToExcel(allRoundOrders, name);
@@ -190,6 +192,7 @@ const DashboardContent = () => {
             <div className="mb-4">
                 <PendingApprovals
                     orders={data.pendingQueue}
+                    totalCount={data.pendingQueueTotal}
                     onStatusChange={loadDashboard}
                     onPreviewSlip={(url) => setPreviewImage(url)}
                 />

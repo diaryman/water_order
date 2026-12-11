@@ -838,10 +838,10 @@ export async function askNongNam(message: string, conversationHistory: { role: s
             console.log('[CHAT] Fetched fresh summary');
         }
 
-        const paidOrdersCount = summary.orders.filter((o: { status: string; total: number }) => o.status === 'PAID').length;
-        const pendingOrdersCount = summary.orders.filter((o: { status: string; total: number }) => o.status === 'PENDING').length;
-        const totalUnpaid = summary.orders.filter((o: { status: string; total: number }) => o.status === 'PENDING').reduce((acc: number, o: { status: string; total: number }) => acc + o.total, 0);
-        const totalPaid = summary.orders.filter((o: { status: string; total: number }) => o.status === 'PAID').reduce((acc: number, o: { status: string; total: number }) => acc + o.total, 0);
+        const paidOrdersCount = summary.paidOrdersCount;
+        const pendingOrdersCount = summary.pendingOrdersCount;
+        const totalUnpaid = summary.totalUnpaid;
+        const totalPaid = summary.totalPaid;
 
         // ดึง master data (products, groups, payments) — cache ด้วยเพราะแก้ไมบ่อย
         const { products, groups, payments } = await getChatMasterDataCached();
@@ -852,7 +852,7 @@ export async function askNongNam(message: string, conversationHistory: { role: s
             orderBy: { createdAt: 'desc' },
             include: {
                 member: {
-                    include: { group: true }
+                    select: { group: { select: { name: true } } }
                 },
                 items: {
                     include: { product: true }
@@ -862,40 +862,30 @@ export async function askNongNam(message: string, conversationHistory: { role: s
 
         // --- Aggregation for Deep Summary (All-Time) ---
         const groupSales: Record<string, { total: number, count: number }> = {};
-        const memberSales: Record<string, { total: number, name: string, group: string }> = {};
         let totalAllTimeUnpaid = 0;
         let totalAllTimePaid = 0;
 
         allOrders.forEach(o => {
             const groupName = o.member?.group?.name || 'ไม่ระบุกลุ่ม';
-            const memberName = o.member?.name || 'ไม่ระบุชื่อ';
 
             if (!groupSales[groupName]) groupSales[groupName] = { total: 0, count: 0 };
             groupSales[groupName].total += o.total;
             groupSales[groupName].count += 1;
 
-            if (!memberSales[memberName]) memberSales[memberName] = { total: 0, name: memberName, group: groupName };
-            memberSales[memberName].total += o.total;
-
             if (o.status === 'PENDING') totalAllTimeUnpaid += o.total;
             if (o.status === 'PAID') totalAllTimePaid += o.total;
         });
 
-        const sortedMembers = Object.values(memberSales).sort((a, b) => b.total - a.total);
         const sortedGroups = Object.entries(groupSales)
             .map(([k, v]) => ({ name: k, total: v.total, count: v.count }))
             .sort((a, b) => b.total - a.total);
-
-        const allMembersText = sortedMembers.length > 0
-            ? sortedMembers.map((m, i) => `  ${i + 1}. ${m.name} (${m.group}): ${m.total} บาท`).join('\n')
-            : '  (ยังไม่มีข้อมูล)';
 
         const allGroupsText = sortedGroups.length > 0
             ? sortedGroups.map((g, i) => `  ${i + 1}. ${g.name}: ${g.count} ออเดอร์, ยอดเงิน ${g.total} บาท`).join('\n')
             : '  (ยังไม่มีข้อมูล)';
 
         const productList = products.map((p: any) => `- ${p.name} (ID:${p.id}) ราคา ${p.price} บาท/แพ็ค (ประเภท: ${p.type})`).join('\n');
-        const groupList = groups.map((g: any) => `- ${g.name} (ID:${g.id}): สมาชิก ${g.members.map((m: any) => `${m.name}(ID:${m.id})`).join(', ')}`).join('\n');
+        const groupList = groups.map((g: any) => `- ${g.name} (ID:${g.id}): สมาชิก ${g.members.length} คน`).join('\n');
         const paymentInfo = payments.map((p: any) => `- ${p.bankName}: ${p.accountName} เลขบัญชี ${p.accountNumber}${p.qrCodeUrl ? ` [QR:${p.qrCodeUrl}]` : ''}`).join('\n');
 
         const systemPrompt = `คุณคือ "น้องน้ำ" ผู้ช่วยอัจฉริยะประจำระบบสั่งน้ำดื่ม สวัสดิการสำนักวิทยาการสารสนเทศ สำนักงานศาลปกครอง
@@ -908,7 +898,8 @@ export async function askNongNam(message: string, conversationHistory: { role: s
 - ห้ามตอบคำถามทั่วไปที่ไม่เกี่ยวกับระบบสั่งน้ำดื่มเด็ดขาด
 - หากผู้ใช้ถามเรื่องคดีปกครอง, ศาลปกครอง, ขั้นตอนการฟ้องคดี, หรือบริการอื่นๆ ของศาล ให้ปฏิเสธอย่างสุภาพและตอบว่า: "ขออภัยค่ะ น้องน้ำเป็นเพียงผู้ช่วยระบบสั่งน้ำดื่มเท่านั้น หากท่านมีข้อสอบถามเกี่ยวกับศาลปกครองหรือคดีปกครอง กรุณาโทรสอบถามเจ้าหน้าที่สายด่วนศาลปกครอง 1355 ค่ะ 🙏"
 - หากผู้ใช้ถามเรื่องความรู้ทั่วไป ข่าวสาร โค้ดดิ้ง หรือเรื่องนอกเรื่อง ให้ตอบว่า: "ขออภัยค่ะ น้องน้ำตอบได้เฉพาะเรื่องที่เกี่ยวกับระบบสั่งน้ำดื่มของสำนักวิทยาการสารสนเทศเท่านั้นค่ะ มีอะไรให้ช่วยเกี่ยวกับการสั่งน้ำไหมคะ? 💧"
-- การสรุปข้อมูลสถิติรวมทุกรอบ, ข้อมูลการค้างชำระ, ยอดรวมเงินทั้งหมด, ผู้ที่สั่งเยอะสุด/น้อยสุด, การเรียงลำดับ, และยอดขายรายกลุ่ม "สามารถตอบได้ทันทีเมื่อผู้ใช้ถามตั้งคำถาม" (ข้อมูลไม่ได้เป็นความลับอีกต่อไป)
+- ห้ามเปิดเผยหรือจัดอันดับประวัติการสั่งซื้อ ยอดเงิน หรือสถานะของสมาชิกเป็นรายบุคคล หากผู้ใช้ถาม ให้แนะนำให้สมาชิกเข้าสู่ระบบหน้า "ออเดอร์ของฉัน"
+- สามารถสรุปยอดรวมและจัดอันดับตามกลุ่มงานได้ โดยไม่ระบุชื่อสมาชิก
 - หากผู้ใช้ขอให้แสดงผลเป็น "กราฟ", "แผนภูมิ", หรือ "Chart" ให้คุณวิเคราะห์และแสดงผลลัพธ์เป็น Code ของ "Mermaid.js" เสมอ โดยครอบ Code ด้วย \`\`\`mermaid ... \`\`\` ตัวอย่างเช่น:
   \`\`\`mermaid
   pie title รายได้แบ่งตามกลุ่มงาน
@@ -918,26 +909,24 @@ export async function askNongNam(message: string, conversationHistory: { role: s
   หรือ
   \`\`\`mermaid
   xychart-beta
-    title "ยอดขายเรียงตามบุคคล"
-    x-axis ["บุญชู", "สมหมาย"]
+    title "ยอดขายแบ่งตามกลุ่มงาน"
+    x-axis ["กลุ่ม A", "กลุ่ม B"]
     y-axis "บาท" 0 --> 5000
     bar [4000, 2000]
   \`\`\`
 
 == ข้อมูลสถิติของรอบปัจจุบัน (${round?.roundName || 'ไม่มี'}) ==
 - สถานะระบบ: ${round?.isAcceptingOrders ? 'เปิดรับออเดอร์' : 'ปิดรับออเดอร์'}
-- จำนวนออเดอร์เฉพาะรอบปัจจุบัน: ${summary.orders.length} รายการ (ชำระเงินยืนยันแล้ว ${paidOrdersCount} รายการ, รอตรวจสลิป ${pendingOrdersCount} รายการ)
+- จำนวนออเดอร์เฉพาะรอบปัจจุบัน: ${summary.orderCount} รายการ (ชำระเงินยืนยันแล้ว ${paidOrdersCount} รายการ, รอตรวจสลิป ${pendingOrdersCount} รายการ)
 - ยอดสั่งซื้อเฉพาะรอบปัจจุบัน: ${summary.totalPrice} บาท (รอยืนยันยอด ${totalUnpaid} บาท, ยืนยันแล้ว ${totalPaid} บาท)
 - ปริมาณสินค้าที่สั่งรอบปัจจุบัน: น้ำดื่มขวดเล็ก ${summary.totalSmall} แพ็ค, น้ำดื่มขวดใหญ่ ${summary.totalLarge} แพ็ค
 
 == ข้อมูลสถิติและภาพรวมจาก "ทุกรอบออเดอร์ที่ผ่านมาทั้งหมด" (All-Time Data) ==
 - จำนวนออเดอร์สะสมทั้งหมด: ${allOrders.length} รายการ
 - ยอดสั่งซื้อสะสมทั้งหมด: ${totalAllTimePaid + totalAllTimeUnpaid} บาท (ยืนยันแล้ว ${totalAllTimePaid} บาท, รอตรวจสลิป ${totalAllTimeUnpaid} บาท)
-- ผู้สั่งยอดสูงสุดจากทุกรอบ (Top Spenders All-Time) [เรียงจากยอดมากไปน้อย]:
-${allMembersText}
 - สรุปยอดสั่งซื้อแบ่งตามกลุ่มงานจากทุกรอบ (Sales by Group All-Time) [เรียงจากยอดมากไปน้อย]:
 ${allGroupsText}
-หากผู้ใช้ถามสถิติทั่วไป เช่น สรุปยอด, ใครสั่งเยอะสุด, กลุ่มไหนสั่งเยอะสุด, จัดอันดับ ฯลฯ ให้ใช้ข้อมูล "จากทุกรอบออเดอร์ที่ผ่านมาทั้งหมด" เพื่อมาตอบเป็นค่าเริ่มต้นเสมอ (ยกเว้นผู้ใช้จะระบุว่าเอาเฉพาะรอบปัจจุบัน) และสามารถนำไปกลับลำดับได้เองเมื่อผู้ใช้ร้องขอ
+หากผู้ใช้ถามสถิติรวม เช่น ยอดรวม กลุ่มไหนสั่งเยอะสุด หรือการจัดอันดับกลุ่ม ให้ใช้ข้อมูล "จากทุกรอบออเดอร์ที่ผ่านมาทั้งหมด" เป็นค่าเริ่มต้นเสมอ (ยกเว้นผู้ใช้จะระบุว่าเอาเฉพาะรอบปัจจุบัน)
 
 == สินค้า ==
 ${productList}

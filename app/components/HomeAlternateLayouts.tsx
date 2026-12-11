@@ -6,21 +6,35 @@ import SmartHomePanel from './SmartHomePanel';
 import PublicAnnouncementBanner from './PublicAnnouncementBanner';
 
 type Summary = {
+  orderCount: number;
+  activeOrderCount: number;
+  pendingOrdersCount: number;
+  slipReviewOrdersCount: number;
+  paidOrdersCount: number;
+  completedOrdersCount: number;
+  cancelledOrdersCount: number;
+  totalUnpaid: number;
+  totalPaid: number;
   totalSmall: number;
   totalLarge: number;
   totalPrice: number;
-  orders: any[];
+  orders: {
+    id: number;
+    status: string;
+    createdAt: Date;
+    member: { name: string; groupName: string };
+    items: { quantity: number; product: { name: string; type: string } }[];
+  }[];
   topBuyers: {
     memberId: number;
     name: string;
     groupName: string;
     totalQuantity: number;
-    totalAmount: number;
     orderCount: number;
   }[];
 };
 
-import type { AnnouncementSettings, OrgSettings } from '@/app/admin/actions';
+import type { AnnouncementSettings, OrgSettings, PinAnnouncementSettings } from '@/app/admin/actions';
 
 type HomeLayoutProps = {
   theme: string;
@@ -30,10 +44,11 @@ type HomeLayoutProps = {
   summary: Summary;
   org?: OrgSettings;
   announcement: AnnouncementSettings;
+  pinAnnouncement: PinAnnouncementSettings;
 };
 
 const defaultRoundId = (round: OrderRound | null, rounds: OrderRound[]) => round?.id || rounds[0]?.id || 0;
-const activeOrderCount = (summary: Summary) => summary.orders.filter(o => o.status !== 'CANCELLED').length;
+const activeOrderCount = (summary: Summary) => summary.activeOrderCount;
 
 function StatusPill({ round }: { round: OrderRound | null }) {
   return (
@@ -52,14 +67,14 @@ function AdminFooter() {
   );
 }
 
-export function PortalHomeLayout({ theme, siteLayout, round, rounds, summary, org, announcement }: HomeLayoutProps) {
+export function PortalHomeLayout({ theme, siteLayout, round, rounds, summary, org, announcement, pinAnnouncement }: HomeLayoutProps) {
   const open = Boolean(round?.isAcceptingOrders);
   const orgName = org?.orgName || 'สวัสดิการสำนักวิทยาการสารสนเทศ';
   const orgSubtitle = org?.orgSubtitle || 'สำนักงานศาลปกครอง';
   return (
     <div data-theme={theme} data-layout={siteLayout} className="theme-page home-template-portal">
       <FrontNav isOpen={open} orgName={orgName} />
-      <PublicAnnouncementBanner announcement={announcement} />
+      <PublicAnnouncementBanner announcement={announcement} pinAnnouncement={pinAnnouncement} />
       <main className="container py-4 py-lg-5">
         <div className="portal-heading mb-4">
           <div>
@@ -112,12 +127,12 @@ export function PortalHomeLayout({ theme, siteLayout, round, rounds, summary, or
   );
 }
 
-export function SplitHomeLayout({ theme, siteLayout, round, rounds, summary, announcement }: HomeLayoutProps) {
+export function SplitHomeLayout({ theme, siteLayout, round, rounds, summary, announcement, pinAnnouncement }: HomeLayoutProps) {
   const open = Boolean(round?.isAcceptingOrders);
   return (
     <div data-theme={theme} data-layout={siteLayout} className="theme-page home-template-split">
       <FrontNav isOpen={open} />
-      <PublicAnnouncementBanner announcement={announcement} />
+      <PublicAnnouncementBanner announcement={announcement} pinAnnouncement={pinAnnouncement} />
       <section className="split-home-hero">
         <div className="container">
           <div className="row g-5 align-items-center">
@@ -136,7 +151,7 @@ export function SplitHomeLayout({ theme, siteLayout, round, rounds, summary, ann
                 <div className="split-summary-head"><span>สรุปยอด</span><strong>{round?.roundName || 'ขณะนี้ยังไม่มีการเปิดรอบสั่งซื้อ'}</strong></div>
                 <div className="split-metric"><span><i className="bi bi-droplet"></i> น้ำแพ็คเล็ก (แพ็ค)</span><strong>{summary.totalSmall} <small>แพ็ค</small></strong></div>
                 <div className="split-metric"><span><i className="bi bi-bucket"></i> น้ำแพ็คใหญ่ (แพ็ค)</span><strong>{summary.totalLarge} <small>แพ็ค</small></strong></div>
-                <div className="split-total"><span>ยอดเงินรวมทั้งหมด</span><strong>฿{summary.totalPrice.toLocaleString()}</strong><small>{summary.orders.length} ออเดอร์</small></div>
+                <div className="split-total"><span>ยอดเงินรวมทั้งหมด</span><strong>฿{summary.totalPrice.toLocaleString()}</strong><small>{summary.orderCount} ออเดอร์</small></div>
               </div>
             </div>
           </div>
@@ -157,12 +172,12 @@ export function SplitHomeLayout({ theme, siteLayout, round, rounds, summary, ann
   );
 }
 
-export function BentoHomeLayout({ theme, siteLayout, round, rounds, summary, announcement }: HomeLayoutProps) {
+export function BentoHomeLayout({ theme, siteLayout, round, rounds, summary, announcement, pinAnnouncement }: HomeLayoutProps) {
   const open = Boolean(round?.isAcceptingOrders);
   return (
     <div data-theme={theme} data-layout={siteLayout} className="theme-page home-template-bento">
       <FrontNav isOpen={open} />
-      <PublicAnnouncementBanner announcement={announcement} />
+      <PublicAnnouncementBanner announcement={announcement} pinAnnouncement={pinAnnouncement} />
       <main className="container bento-home-main py-4 py-lg-5">
         <header className="bento-page-head">
           <div>
@@ -200,7 +215,7 @@ export function BentoHomeLayout({ theme, siteLayout, round, rounds, summary, ann
           </article>
           <article className="bento-tile bento-money-tile">
             <div className="bento-tile-icon"><i className="bi bi-wallet2"></i></div>
-            <small>ยอดเงินรวมทั้งหมด</small><strong>฿{summary.totalPrice.toLocaleString()}</strong><span>{summary.orders.length} ออเดอร์</span>
+            <small>ยอดเงินรวมทั้งหมด</small><strong>฿{summary.totalPrice.toLocaleString()}</strong><span>{summary.orderCount} ออเดอร์</span>
           </article>
 
           <div className="bento-smart" id="current-order"><SmartHomePanel round={round} /></div>
@@ -228,7 +243,7 @@ export function BentoHomeLayout({ theme, siteLayout, round, rounds, summary, ann
   );
 }
 
-export function AppDockHomeLayout({ theme, siteLayout, round, rounds, summary, announcement }: HomeLayoutProps) {
+export function AppDockHomeLayout({ theme, siteLayout, round, rounds, summary, announcement, pinAnnouncement }: HomeLayoutProps) {
   const open = Boolean(round?.isAcceptingOrders);
   return (
     <div data-theme={theme} data-layout={siteLayout} className="theme-page home-template-dock">
@@ -238,7 +253,7 @@ export function AppDockHomeLayout({ theme, siteLayout, round, rounds, summary, a
           <StatusPill round={round} />
         </div>
       </header>
-      <PublicAnnouncementBanner announcement={announcement} />
+      <PublicAnnouncementBanner announcement={announcement} pinAnnouncement={pinAnnouncement} />
 
       <main className="container dock-main">
         <section className="dock-welcome">
@@ -257,7 +272,7 @@ export function AppDockHomeLayout({ theme, siteLayout, round, rounds, summary, a
         <section className="dock-snapshot" aria-label="สรุปยอดปัจจุบัน">
           <article><span className="dock-snapshot-icon"><i className="bi bi-droplet"></i></span><div><small>น้ำแพ็คเล็ก (แพ็ค)</small><strong>{summary.totalSmall} <em>แพ็ค</em></strong></div></article>
           <article><span className="dock-snapshot-icon"><i className="bi bi-box-seam"></i></span><div><small>น้ำแพ็คใหญ่ (แพ็ค)</small><strong>{summary.totalLarge} <em>แพ็ค</em></strong></div></article>
-          <article><span className="dock-snapshot-icon"><i className="bi bi-wallet2"></i></span><div><small>ยอดเงินรวมทั้งหมด</small><strong>฿{summary.totalPrice.toLocaleString()}</strong></div><span className="dock-order-count">{summary.orders.length} ออเดอร์</span></article>
+          <article><span className="dock-snapshot-icon"><i className="bi bi-wallet2"></i></span><div><small>ยอดเงินรวมทั้งหมด</small><strong>฿{summary.totalPrice.toLocaleString()}</strong></div><span className="dock-order-count">{summary.orderCount} ออเดอร์</span></article>
         </section>
 
         <section id="dock-current-order" className="dock-section">

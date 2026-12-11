@@ -56,3 +56,29 @@ test('member reset invalidates the session until a new PIN is set', () => {
         pinMustChange: true,
     }), false);
 });
+
+
+test('PIN-free sessions work only while PIN is disabled', () => {
+    const member = { id: 12, pinHash: null, pinChangedAt: null, pinMustChange: true };
+    const payload = { type: 'member', id: 12, withoutPin: true, pinChangedAt: 0 };
+    assert.equal(isCurrentMemberSession(payload, member, false), true);
+    assert.equal(isCurrentMemberSession(payload, member, true), false);
+    assert.equal(isCurrentMemberSession(payload, member), false);
+    assert.equal(isCurrentMemberSession({ ...payload, type: 'admin' }, member, false), false);
+    assert.equal(isCurrentMemberSession({ ...payload, id: 13 }, member, false), false);
+});
+
+test('disabling PIN does not accept stale PIN-authenticated sessions', () => {
+    const member = { id: 12, pinHash: 'hash', pinChangedAt: new Date(1000), pinMustChange: false };
+    assert.equal(isCurrentMemberSession({ type: 'member', id: 12, pinChangedAt: 1000 }, member, false), true);
+    assert.equal(isCurrentMemberSession({ type: 'member', id: 12, pinChangedAt: 0 }, member, false), false);
+});
+
+
+test('reset revokes PIN-free sessions including members without an existing PIN', () => {
+    const payload = { type: 'member', id: 12, withoutPin: true, pinChangedAt: 0 };
+    const member = { id: 12, pinHash: null, pinChangedAt: null, pinMustChange: true };
+    assert.equal(isCurrentMemberSession(payload, member, false), true);
+    assert.equal(isCurrentMemberSession(payload, { ...member, pinChangedAt: new Date(1000) }, false), false);
+    assert.equal(isCurrentMemberSession({ ...payload, pinChangedAt: undefined }, member, false), false);
+});

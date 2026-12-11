@@ -1,5 +1,11 @@
 import { getSummary, getCurrentRound, getRounds, getPaymentMethods, getPromptPayConfig } from '@/app/actions'
-import { getTheme, getSiteLayout, getOrgSettings, getAnnouncementSettings } from '@/app/admin/actions'
+import {
+  getTheme,
+  getSiteLayout,
+  getOrgSettings,
+  getAnnouncementSettings,
+  getPinAnnouncementSettings,
+} from '@/app/admin/actions'
 import Link from 'next/link'
 import HomeDashboard from '@/app/components/HomeDashboard'
 import FrontNav from '@/app/components/FrontNav'
@@ -10,7 +16,7 @@ import PublicAnnouncementBanner from '@/app/components/PublicAnnouncementBanner'
 export const dynamic = 'force-dynamic'
 
 export default async function Home() {
-  const [round, rounds, theme, siteLayout, org, paymentMethods, promptPay, announcement] = await Promise.all([
+  const [round, rounds, theme, siteLayout, org, paymentMethods, promptPay, announcement, pinAnnouncement] = await Promise.all([
     getCurrentRound(),
     getRounds(),
     getTheme(),
@@ -19,23 +25,24 @@ export default async function Home() {
     getPaymentMethods(),
     getPromptPayConfig(),
     getAnnouncementSettings(),
+    getPinAnnouncementSettings(),
   ])
   const summary = await getSummary(round?.id)
 
   if (siteLayout === 'portal') {
-    return <PortalHomeLayout theme={theme} siteLayout={siteLayout} round={round} rounds={rounds} summary={summary} org={org} announcement={announcement} />
+    return <PortalHomeLayout theme={theme} siteLayout={siteLayout} round={round} rounds={rounds} summary={summary} org={org} announcement={announcement} pinAnnouncement={pinAnnouncement} />
   }
 
   if (siteLayout === 'split') {
-    return <SplitHomeLayout theme={theme} siteLayout={siteLayout} round={round} rounds={rounds} summary={summary} org={org} announcement={announcement} />
+    return <SplitHomeLayout theme={theme} siteLayout={siteLayout} round={round} rounds={rounds} summary={summary} org={org} announcement={announcement} pinAnnouncement={pinAnnouncement} />
   }
 
   if (siteLayout === 'bento') {
-    return <BentoHomeLayout theme={theme} siteLayout={siteLayout} round={round} rounds={rounds} summary={summary} org={org} announcement={announcement} />
+    return <BentoHomeLayout theme={theme} siteLayout={siteLayout} round={round} rounds={rounds} summary={summary} org={org} announcement={announcement} pinAnnouncement={pinAnnouncement} />
   }
 
   if (siteLayout === 'app-dock') {
-    return <AppDockHomeLayout theme={theme} siteLayout={siteLayout} round={round} rounds={rounds} summary={summary} org={org} announcement={announcement} />
+    return <AppDockHomeLayout theme={theme} siteLayout={siteLayout} round={round} rounds={rounds} summary={summary} org={org} announcement={announcement} pinAnnouncement={pinAnnouncement} />
   }
 
   const paymentCard = (
@@ -73,7 +80,7 @@ export default async function Home() {
   return (
     <div data-theme={theme} data-layout={siteLayout} className="app-shell">
       <FrontNav isOpen={!!round?.isAcceptingOrders} orgName={org.orgName} />
-      <PublicAnnouncementBanner announcement={announcement} />
+      <PublicAnnouncementBanner announcement={announcement} pinAnnouncement={pinAnnouncement} />
 
       <main className="container py-4 py-md-5" style={{ maxWidth: '1160px' }}>
         {/* Open Typographic Page Header */}

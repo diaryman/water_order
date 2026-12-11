@@ -41,9 +41,12 @@ export async function getPromptPayConfig() {
         }
     });
     const map = Object.fromEntries(settings.map(s => [s.key, s.value]));
+    const configuredId = map['promptpay_id'] || '';
+    const accountName = map['promptpay_account_name'] || '';
+    const isConfigured = /^(?:\d{10}|\d{13})$/.test(configuredId) && Boolean(accountName.trim());
     return {
-        promptpayId: map['promptpay_id'] || '1340390001991',
-        accountName: map['promptpay_account_name'] || 'นายฑีภากรณ์ สำเภา'
+        promptpayId: isConfigured ? configuredId : '',
+        accountName: isConfigured ? accountName : ''
     };
 }
 
@@ -66,10 +69,13 @@ export async function cancelMemberOrder(orderId: number) {
     }
 
     await prisma.$transaction(async (tx) => {
-        await tx.order.update({
-            where: { id: orderId },
+        const updated = await tx.order.updateMany({
+            where: { id: orderId, memberId: member.id, status: order.status },
             data: { status: 'CANCELLED' }
         });
+        if (updated.count !== 1) {
+            throw new Error('สถานะออเดอร์เปลี่ยนแล้ว กรุณาโหลดข้อมูลใหม่');
+        }
 
         await tx.orderStatusHistory.create({
             data: {
@@ -379,54 +385,63 @@ export async function getSummary(roundId?: number) {
     }
 
     if (!targetRoundId) {
-        return { orders: [], totalSmall: 0, totalLarge: 0, totalPrice: 0, topBuyers: [] };
+        return {
+            orderCount: 0,
+            activeOrderCount: 0,
+            pendingOrdersCount: 0,
+            slipReviewOrdersCount: 0,
+            paidOrdersCount: 0,
+            completedOrdersCount: 0,
+            cancelledOrdersCount: 0,
+            totalUnpaid: 0,
+            totalPaid: 0,
+            totalSmall: 0,
+            totalLarge: 0,
+            totalPrice: 0,
+            orders: [],
+            topBuyers: [],
+        };
     }
 
-    const [orders, rankingOrders] = await Promise.all([
-        prisma.order.findMany({
-            where: { roundId: targetRoundId },
-            include: {
-                member: {
-                    select: {
-                        id: true,
-                        name: true,
-                        groupId: true,
-                        group: { select: { id: true, name: true } },
-                    },
+    const orders = await prisma.order.findMany({
+        where: { roundId: targetRoundId },
+        select: {
+            id: true,
+            status: true,
+            total: true,
+            createdAt: true,
+            member: {
+                select: {
+                    id: true,
+                    name: true,
+                    group: { select: { name: true } },
                 },
-                items: { include: { product: true } }
             },
-            orderBy: { createdAt: 'desc' }
-        }),
-        prisma.order.findMany({
-            where: { status: { not: 'CANCELLED' } },
-            select: {
-                total: true,
-                member: {
-                    select: {
-                        id: true,
-                        name: true,
-                        group: { select: { name: true } }
-                    }
+            items: {
+                select: {
+                    quantity: true,
+                    price: true,
+                    product: { select: { name: true, type: true } },
                 },
-                items: { select: { quantity: true } }
-            }
-        })
-    ])
+            },
+        },
+        orderBy: { createdAt: 'desc' },
+    });
 
-    let totalSmall = 0
-    let totalLarge = 0
-    let totalPrice = 0
-
-    orders.forEach(order => {
-        if (order.status === 'CANCELLED') return
-        totalPrice += order.total
-        order.items.forEach(item => {
-            if (item.product.type === 'SMALL') totalSmall += item.quantity
-            if (item.product.type === 'LARGE') totalLarge += item.quantity
-        })
-    })
-
+    const summary = {
+        orderCount: orders.length,
+        activeOrderCount: 0,
+        pendingOrdersCount: 0,
+        slipReviewOrdersCount: 0,
+        paidOrdersCount: 0,
+        completedOrdersCount: 0,
+        cancelledOrdersCount: 0,
+        totalUnpaid: 0,
+        totalPaid: 0,
+        totalSmall: 0,
+        totalLarge: 0,
+        totalPrice: 0,
+    };
     const buyers = new Map<number, {
         memberId: number;
         name: string;
@@ -434,23 +449,46 @@ export async function getSummary(roundId?: number) {
         totalQuantity: number;
         totalAmount: number;
         orderCount: number;
-    }>()
+    }>();
 
-    rankingOrders.forEach(order => {
-        const current = buyers.get(order.member.id) || {
+    orders.forEach(order => {
+        if (order.status === 'CANCELLED') {
+            summary.cancelledOrdersCount += 1;
+            return;
+        }
+
+        summary.activeOrderCount += 1;
+        summary.totalPrice += order.total;
+
+        const buyer = buyers.get(order.member.id) || {
             memberId: order.member.id,
             name: order.member.name,
             groupName: order.member.group?.name || 'ไม่ระบุหน่วยงาน',
             totalQuantity: 0,
             totalAmount: 0,
             orderCount: 0,
-        }
+        };
+        buyer.totalQuantity += order.items.reduce((quantity, item) => quantity + item.quantity, 0);
+        buyer.totalAmount += order.total;
+        buyer.orderCount += 1;
+        buyers.set(order.member.id, buyer);
 
-        current.totalQuantity += order.items.reduce((sum, item) => sum + item.quantity, 0)
-        current.totalAmount += order.total
-        current.orderCount += 1
-        buyers.set(order.member.id, current)
-    })
+        if (order.status === 'PENDING') {
+            summary.pendingOrdersCount += 1;
+            summary.totalUnpaid += order.total;
+        }
+        if (order.status === 'SLIP_REVIEW') summary.slipReviewOrdersCount += 1;
+        if (order.status === 'PAID') {
+            summary.paidOrdersCount += 1;
+            summary.totalPaid += order.total;
+        }
+        if (order.status === 'COMPLETED') summary.completedOrdersCount += 1;
+
+        order.items.forEach(item => {
+            if (item.product.type === 'SMALL') summary.totalSmall += item.quantity;
+            if (item.product.type === 'LARGE') summary.totalLarge += item.quantity;
+        });
+    });
 
     const topBuyers = Array.from(buyers.values())
         .sort((a, b) =>
@@ -459,8 +497,28 @@ export async function getSummary(roundId?: number) {
             a.name.localeCompare(b.name, 'th')
         )
         .slice(0, 5)
+        .map(({ memberId, name, groupName, totalQuantity, orderCount }) => ({
+            memberId,
+            name,
+            groupName,
+            totalQuantity,
+            orderCount,
+        }));
 
-    return { orders, totalSmall, totalLarge, totalPrice, topBuyers }
+    return {
+        ...summary,
+        orders: orders.map(order => ({
+            id: order.id,
+            status: order.status,
+            createdAt: order.createdAt,
+            member: {
+                name: order.member.name,
+                groupName: order.member.group?.name || 'ไม่ระบุหน่วยงาน',
+            },
+            items: order.items.map(({ quantity, product }) => ({ quantity, product })),
+        })),
+        topBuyers,
+    };
 }
 
 export async function getMemberOrders(roundId?: number) {

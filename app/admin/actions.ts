@@ -3,6 +3,7 @@
 import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
+import { canTransitionOrderStatus, ORDER_STATUSES } from '@/lib/order-status-policy'
 import prisma from '@/lib/prisma'
 import bcrypt from 'bcryptjs'
 import fs from 'fs'
@@ -18,6 +19,8 @@ import {
 } from '@/lib/schemas'
 import { checkRateLimit } from '@/lib/ratelimit'
 import { AI_DEFAULTS, getServerAiSettings, type AiSettings } from '@/lib/ai-settings'
+import { DEFAULT_LEGAL_POLICIES, type LegalPolicyKind } from '@/lib/privacy-policy-content'
+import { ensureDefaultPolicyVersions } from '@/lib/privacy-policies'
 import {
     createAdminSessionCookie,
     clearAdminSessionCookie,
@@ -28,7 +31,7 @@ import {
 
 export type { AiSettings } from '@/lib/ai-settings'
 
-const VALID_ORDER_STATUSES = new Set(['PENDING', 'SLIP_REVIEW', 'PAID', 'COMPLETED', 'CANCELLED']);
+const VALID_ORDER_STATUSES = new Set<string>(ORDER_STATUSES);
 
 // --- Authentication ---
 export async function login(_prevState: any, formData: FormData) {
@@ -438,8 +441,10 @@ export async function deleteRound(id: number) {
 }
 
 // --- Orders ---
-export async function getAdminOrders(roundId?: number) {
+export async function getAdminOrders(roundId?: number, page = 1, pageSize = 100) {
     await requireAdmin()
+    const safePage = Math.max(1, Math.floor(page))
+    const safePageSize = Math.min(100, Math.max(1, Math.floor(pageSize)))
     const whereClause: any = {}
     if (roundId && roundId > 0) {
         whereClause.roundId = roundId
@@ -447,14 +452,15 @@ export async function getAdminOrders(roundId?: number) {
 
     return await prisma.order.findMany({
         where: whereClause,
-        take: 1000,
+        skip: (safePage - 1) * safePageSize,
+        take: safePageSize,
         include: {
             member: { include: { group: true } },
             items: { include: { product: true } },
             round: true,
             slips: { orderBy: { createdAt: 'desc' } },
         },
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     })
 }
 
@@ -590,15 +596,27 @@ export async function bulkUpdateOrderStatus(ids: number[], status: string) {
     if (!VALID_ORDER_STATUSES.has(status)) {
         throw new Error('สถานะคำสั่งซื้อไม่ถูกต้อง');
     }
+    if (ids.length === 0 || ids.some(id => !Number.isInteger(id) || id <= 0)) {
+        throw new Error('ไม่พบคำสั่งซื้อที่เลือก');
+    }
+
+    const uniqueIds = [...new Set(ids)]
 
     const orders = await prisma.order.findMany({
-        where: { id: { in: ids } },
-        include: { member: true },
+        where: { id: { in: uniqueIds } },
     })
+    if (orders.length !== uniqueIds.length) {
+        throw new Error('ไม่พบคำสั่งซื้อบางรายการ กรุณาโหลดรายการใหม่');
+    }
+    const blockedOrder = orders.find(order => !canTransitionOrderStatus(order.status, status))
+    if (blockedOrder) {
+        throw new Error(`ไม่สามารถเปลี่ยนสถานะออเดอร์ #${blockedOrder.id} จาก ${blockedOrder.status} เป็น ${status} ได้`);
+    }
 
     await prisma.$transaction(async (tx) => {
         for (const order of orders) {
-            await tx.order.update({ where: { id: order.id }, data: { status } })
+            const updated = await tx.order.updateMany({ where: { id: order.id, status: order.status }, data: { status } })
+            if (updated.count !== 1) throw new Error(`สถานะออเดอร์ #${order.id} เปลี่ยนแล้ว กรุณาโหลดรายการใหม่`)
             await tx.orderStatusHistory.create({
                 data: {
                     orderId: order.id,
@@ -611,7 +629,7 @@ export async function bulkUpdateOrderStatus(ids: number[], status: string) {
         }
     })
 
-    await recordAuditLog('BULK_UPDATE_ORDER_STATUS', `Orders: [${ids.join(', ')}], Status → ${status}`, admin)
+    await recordAuditLog('BULK_UPDATE_ORDER_STATUS', `Orders: [${uniqueIds.join(', ')}], Status → ${status}`, admin)
     revalidatePath('/admin/orders')
     revalidatePath('/admin/dashboard')
     revalidatePath('/')
@@ -630,10 +648,14 @@ export async function updateOrderStatus(id: number, status: string, reason?: str
     if (!currentOrder) throw new Error('Order not found')
 
     const previousStatus = currentOrder.status
+    if (!canTransitionOrderStatus(previousStatus, status)) {
+        throw new Error(`ไม่สามารถเปลี่ยนสถานะจาก ${previousStatus} เป็น ${status} ได้`);
+    }
 
-    await prisma.$transaction([
-        prisma.order.update({ where: { id }, data: { status } }),
-        prisma.orderStatusHistory.create({
+    await prisma.$transaction(async (tx) => {
+        const updated = await tx.order.updateMany({ where: { id, status: previousStatus }, data: { status } })
+        if (updated.count !== 1) throw new Error('สถานะออเดอร์เปลี่ยนแล้ว กรุณาโหลดรายการใหม่')
+        await tx.orderStatusHistory.create({
             data: {
                 orderId: id,
                 fromStatus: previousStatus,
@@ -641,8 +663,8 @@ export async function updateOrderStatus(id: number, status: string, reason?: str
                 changedBy: admin.id,
                 reason: reason || undefined,
             },
-        }),
-    ])
+        })
+    })
 
     try {
         const allAdmins = await prisma.admin.findMany({ select: { id: true } })
@@ -814,12 +836,14 @@ export async function getDashboardStats(roundId?: number, search?: string, statu
 
     const roundScopeWhere = roundId && roundId > 0 ? { roundId } : {}
 
-    const [totalMembers, totalOrders, allItems, recentOrders, ordersWithGroup, pendingQueue, allRoundOrders] = await Promise.all([
+    const [totalMembers, totalOrders, orderTotalsByStatus, recentOrders, buyerAggregates, pendingQueue, pendingQueueTotal, productAggregates] = await Promise.all([
         prisma.member.count(),
         prisma.order.count({ where: nonCancelledWhere }),
-        prisma.orderItem.findMany({
-            where: { order: nonCancelledWhere },
-            include: { product: true },
+        prisma.order.groupBy({
+            by: ['status'],
+            where: nonCancelledWhere,
+            _count: { _all: true },
+            _sum: { total: true },
         }),
         prisma.order.findMany({
             where: whereClause,
@@ -831,11 +855,11 @@ export async function getDashboardStats(roundId?: number, search?: string, statu
                 slips: { orderBy: { createdAt: 'desc' } },
             },
         }),
-        prisma.order.findMany({
+        prisma.order.groupBy({
+            by: ['memberId'],
             where: nonCancelledWhere,
-            take: 500,
-            orderBy: { createdAt: 'desc' },
-            include: { member: { include: { group: true } } },
+            _count: { _all: true },
+            _sum: { total: true },
         }),
         prisma.order.findMany({
             where: {
@@ -850,9 +874,27 @@ export async function getDashboardStats(roundId?: number, search?: string, statu
                 slips: { orderBy: { createdAt: 'desc' } },
             },
         }),
-        prisma.order.findMany({
-            where: nonCancelledWhere,
-            select: { status: true, total: true },
+        prisma.order.count({
+            where: {
+                ...roundScopeWhere,
+                status: { in: ['PENDING', 'SLIP_REVIEW'] },
+            },
+        }),
+        prisma.orderItem.groupBy({
+            by: ['productId'],
+            where: { order: nonCancelledWhere },
+            _sum: { quantity: true },
+        }),
+    ])
+
+    const [members, products] = await Promise.all([
+        prisma.member.findMany({
+            where: { id: { in: buyerAggregates.map(aggregate => aggregate.memberId) } },
+            include: { group: true },
+        }),
+        prisma.product.findMany({
+            where: { id: { in: productAggregates.map(aggregate => aggregate.productId) } },
+            select: { id: true, type: true },
         }),
     ])
 
@@ -860,38 +902,41 @@ export async function getDashboardStats(roundId?: number, search?: string, statu
     let totalSmall = 0
     let totalLarge = 0
 
-    allItems.forEach((item: any) => {
-        totalRevenue += item.price * item.quantity
-        if (item.product.type === 'SMALL') totalSmall += item.quantity
-        if (item.product.type === 'LARGE') totalLarge += item.quantity
-    })
+    const statusStats = new Map(orderTotalsByStatus.map(stat => [stat.status, stat]))
+    for (const stat of orderTotalsByStatus) {
+        totalRevenue += stat._sum.total || 0
+    }
 
-    let pendingCount = 0
-    let slipReviewCount = 0
-    let unpaidAmount = 0
-    let paidAmount = 0
-    let completedCount = 0
+    const productTypeById = new Map(products.map(product => [product.id, product.type]))
+    for (const aggregate of productAggregates) {
+        const quantity = aggregate._sum.quantity || 0
+        if (productTypeById.get(aggregate.productId) === 'SMALL') totalSmall += quantity
+        if (productTypeById.get(aggregate.productId) === 'LARGE') totalLarge += quantity
+    }
 
-    allRoundOrders.forEach((o) => {
-        if (o.status === 'PENDING') {
-            pendingCount++
-            unpaidAmount += o.total
-        } else if (o.status === 'SLIP_REVIEW') {
-            slipReviewCount++
-            unpaidAmount += o.total
-        } else if (o.status === 'PAID') {
-            paidAmount += o.total
-        } else if (o.status === 'COMPLETED') {
-            paidAmount += o.total
-            completedCount++
-        }
-    })
+    const pendingCount = statusStats.get('PENDING')?._count._all || 0
+    const slipReviewCount = statusStats.get('SLIP_REVIEW')?._count._all || 0
+    const unpaidAmount =
+        (statusStats.get('PENDING')?._sum.total || 0) +
+        (statusStats.get('SLIP_REVIEW')?._sum.total || 0)
+    const paidAmount =
+        (statusStats.get('PAID')?._sum.total || 0) +
+        (statusStats.get('COMPLETED')?._sum.total || 0)
+    const completedCount = statusStats.get('COMPLETED')?._count._all || 0
 
+    const memberById = new Map(members.map(member => [member.id, member]))
     const groupStats: Record<string, number> = {}
-    ordersWithGroup.forEach((order: any) => {
-        const groupName = order.member.group.name
-        if (!groupStats[groupName]) groupStats[groupName] = 0
-        groupStats[groupName] += order.total
+    const topBuyers = buyerAggregates.flatMap(aggregate => {
+        const member = memberById.get(aggregate.memberId)
+        if (!member) return []
+        const total = aggregate._sum.total || 0
+        groupStats[member.group.name] = (groupStats[member.group.name] || 0) + total
+        return [{
+            name: member.name,
+            groupName: member.group.name,
+            total,
+            orderCount: aggregate._count._all,
+        }]
     })
 
     const topGroups = Object.entries(groupStats)
@@ -899,24 +944,8 @@ export async function getDashboardStats(roundId?: number, search?: string, statu
         .sort((a, b) => b.total - a.total)
         .slice(0, 5)
 
-    const buyerStats = new Map<number, { name: string; groupName: string; total: number; orderCount: number }>()
-    ordersWithGroup.forEach((order: any) => {
-        const existing = buyerStats.get(order.member.id) || {
-            name: order.member.name,
-            groupName: order.member.group.name,
-            total: 0,
-            orderCount: 0,
-        }
-        buyerStats.set(order.member.id, {
-            ...existing,
-            total: existing.total + order.total,
-            orderCount: existing.orderCount + 1,
-        })
-    })
-
-    const topBuyers = Array.from(buyerStats.values())
-        .sort((a, b) => b.total - a.total || b.orderCount - a.orderCount)
-        .slice(0, 5)
+    topBuyers.sort((a, b) => b.total - a.total || b.orderCount - a.orderCount)
+    topBuyers.splice(5)
 
     return {
         totalMembers,
@@ -926,6 +955,7 @@ export async function getDashboardStats(roundId?: number, search?: string, statu
         totalLarge,
         recentOrders,
         pendingQueue,
+        pendingQueueTotal,
         summaryCounts: {
             pendingCount,
             slipReviewCount,
@@ -1104,6 +1134,216 @@ export async function saveAnnouncementSettings(data: AnnouncementSettings) {
     return { success: true }
 }
 
+export type PinAnnouncementSettings = {
+    enabled: boolean
+    title: string
+    message: string
+}
+
+const DEFAULT_PIN_ANNOUNCEMENT: PinAnnouncementSettings = {
+    enabled: true,
+    title: 'โปรดตั้ง PIN ส่วนตัวก่อนใช้งาน',
+    message: 'เพื่อความปลอดภัยของบัญชีสมาชิก กรุณาเข้าสู่ระบบและเปลี่ยน PIN ตั้งต้นเป็น PIN ส่วนตัว 6 หลักก่อนใช้งานระบบ อย่าเปิดเผย PIN ให้ผู้อื่น หากยังไม่ได้รับรหัสตั้งต้นหรือพบปัญหา กรุณาติดต่อผู้ดูแลระบบของหน่วยงาน',
+}
+
+export async function getPinAnnouncementSettings(): Promise<PinAnnouncementSettings> {
+    const keys = ['pin_announcement_enabled', 'pin_announcement_title', 'pin_announcement_message']
+    const rows = await prisma.siteSetting.findMany({ where: { key: { in: keys } } })
+    const values = Object.fromEntries(rows.map(({ key, value }) => [key, value]))
+    return {
+        enabled: values.pin_announcement_enabled === undefined
+            ? DEFAULT_PIN_ANNOUNCEMENT.enabled
+            : values.pin_announcement_enabled === 'true',
+        title: values.pin_announcement_title || DEFAULT_PIN_ANNOUNCEMENT.title,
+        message: (values.pin_announcement_message || DEFAULT_PIN_ANNOUNCEMENT.message)
+            .replace(/(?:รหัสตั้งต้นคือ|PIN(?:\s*ตั้งต้น)?(?:\s*คือ)?)\s*\d{6}/gi, 'กรุณาติดต่อผู้ดูแลระบบเพื่อรับรหัสตั้งต้น'),
+    }
+}
+
+export async function savePinAnnouncementSettings(data: PinAnnouncementSettings) {
+    const admin = await requireAdmin()
+    if (typeof data?.enabled !== 'boolean') return { error: 'สถานะประกาศ PIN ไม่ถูกต้อง' }
+
+    const title = typeof data.title === 'string' ? data.title.trim() : ''
+    const message = typeof data.message === 'string' ? data.message.trim() : ''
+    if (!title || title.length > 80) return { error: 'หัวข้อประกาศ PIN ต้องมี 1 ถึง 80 ตัวอักษร' }
+    if (message.length > 1000) return { error: 'ข้อความประกาศ PIN ต้องไม่เกิน 1,000 ตัวอักษร' }
+    if (data.enabled && !message) return { error: 'กรุณาระบุข้อความก่อนเปิดประกาศ PIN' }
+    if (/(?:PIN|รหัส(?:ตั้งต้น|เริ่มต้น))[^\n]{0,40}\b\d{6}\b/i.test(message)) {
+        return { error: 'อย่าระบุ PIN ตั้งต้นในประกาศสาธารณะ' }
+    }
+
+    const entries = [
+        { key: 'pin_announcement_enabled', value: String(data.enabled) },
+        { key: 'pin_announcement_title', value: title },
+        { key: 'pin_announcement_message', value: message },
+    ]
+    await prisma.$transaction(entries.map(({ key, value }) =>
+        prisma.siteSetting.upsert({
+            where: { key },
+            update: { value },
+            create: { key, value },
+        })
+    ))
+    await recordAuditLog('UPDATE_PIN_ANNOUNCEMENT', `Enabled: ${data.enabled}; MessageLength: ${message.length}`, admin)
+    revalidatePath('/', 'layout')
+    return { success: true }
+}
+
+export type LegalPolicyDraft = {
+    title: string
+    content: string
+}
+
+const LEGAL_POLICY_DRAFT_KEYS: Record<LegalPolicyKind, string> = {
+    PRIVACY: 'privacy_policy_draft',
+    COOKIE: 'cookie_policy_draft',
+}
+
+async function getLegalPolicyDrafts() {
+    const rows = await prisma.siteSetting.findMany({
+        where: { key: { in: Object.values(LEGAL_POLICY_DRAFT_KEYS) } },
+    })
+    const values = new Map(rows.map(({ key, value }) => [key, value]))
+    const drafts = {} as Record<LegalPolicyKind, LegalPolicyDraft>
+
+    for (const policy of DEFAULT_LEGAL_POLICIES) {
+        const stored = values.get(LEGAL_POLICY_DRAFT_KEYS[policy.kind])
+        if (!stored) {
+            drafts[policy.kind] = { title: policy.title, content: policy.content }
+            continue
+        }
+        try {
+            const parsed: unknown = JSON.parse(stored)
+            if (
+                parsed
+                && typeof parsed === 'object'
+                && 'title' in parsed
+                && 'content' in parsed
+                && typeof parsed.title === 'string'
+                && typeof parsed.content === 'string'
+            ) {
+                drafts[policy.kind] = { title: parsed.title, content: parsed.content }
+                continue
+            }
+        } catch (error) {
+            console.error(`[legal-policy] Invalid saved draft for ${policy.kind}:`, error)
+        }
+        drafts[policy.kind] = { title: policy.title, content: policy.content }
+    }
+    return drafts
+}
+
+export async function getLegalPolicyAdminData() {
+    await requireAdmin()
+    await ensureDefaultPolicyVersions()
+    const [drafts, versions, consents] = await Promise.all([
+        getLegalPolicyDrafts(),
+        prisma.policyVersion.findMany({
+            where: { kind: { in: ['PRIVACY', 'COOKIE'] } },
+            include: { publishedBy: { select: { username: true } } },
+            orderBy: { publishedAt: 'desc' },
+            take: 20,
+        }),
+        prisma.cookieConsent.findMany({
+            include: {
+                member: { select: { name: true } },
+                policyVersion: { select: { version: true } },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 100,
+        }),
+    ])
+    const currentPolicies = await prisma.policyVersion.findMany({
+        where: { kind: { in: ['PRIVACY', 'COOKIE'] }, isCurrent: true },
+    })
+    return {
+        drafts,
+        currentPolicies: currentPolicies.map(({ id, kind, version, title, content, publishedAt }) => ({
+            id, kind, version, title, content, publishedAt,
+        })),
+        versions: versions.map(({ publishedBy, ...version }) => ({
+            ...version,
+            publishedByName: publishedBy?.username ?? null,
+        })),
+        consents: consents.map(({ member, policyVersion, ...consent }) => ({
+            ...consent,
+            memberName: member?.name ?? null,
+            policyVersion: policyVersion.version,
+        })),
+    }
+}
+
+export type LegalPolicyAdminData = Awaited<ReturnType<typeof getLegalPolicyAdminData>>
+
+export async function saveLegalPolicyDraft(kind: LegalPolicyKind, data: LegalPolicyDraft) {
+    const admin = await requireAdmin()
+    if (kind !== 'PRIVACY' && kind !== 'COOKIE') return { error: 'ประเภทนโยบายไม่ถูกต้อง' }
+
+    const title = typeof data?.title === 'string' ? data.title.trim() : ''
+    const content = typeof data?.content === 'string' ? data.content.trim() : ''
+    if (!title || title.length > 120) return { error: 'หัวข้อต้องมี 1 ถึง 120 ตัวอักษร' }
+    if (!content || content.length > 20000) return { error: 'เนื้อหาต้องมี 1 ถึง 20,000 ตัวอักษร' }
+
+    await prisma.siteSetting.upsert({
+        where: { key: LEGAL_POLICY_DRAFT_KEYS[kind] },
+        update: { value: JSON.stringify({ title, content }) },
+        create: { key: LEGAL_POLICY_DRAFT_KEYS[kind], value: JSON.stringify({ title, content }) },
+    })
+    await recordAuditLog('SAVE_LEGAL_POLICY_DRAFT', `Kind: ${kind}; Length: ${content.length}`, admin)
+    return { success: true }
+}
+
+export async function publishLegalPolicy(
+    kind: LegalPolicyKind,
+    data: LegalPolicyDraft,
+    requiresReconsent: boolean,
+) {
+    const admin = await requireAdmin()
+    if (kind !== 'PRIVACY' && kind !== 'COOKIE') return { error: 'ประเภทนโยบายไม่ถูกต้อง' }
+    if (typeof requiresReconsent !== 'boolean') return { error: 'สถานะการขอความยินยอมใหม่ไม่ถูกต้อง' }
+    if (kind !== 'COOKIE' && requiresReconsent) return { error: 'ขอความยินยอมใหม่ได้เฉพาะนโยบายคุกกี้' }
+
+    const title = typeof data?.title === 'string' ? data.title.trim() : ''
+    const content = typeof data?.content === 'string' ? data.content.trim() : ''
+    if (!title || title.length > 120) return { error: 'หัวข้อต้องมี 1 ถึง 120 ตัวอักษร' }
+    if (!content || content.length > 20000) return { error: 'เนื้อหาต้องมี 1 ถึง 20,000 ตัวอักษร' }
+
+    await ensureDefaultPolicyVersions()
+    const published = await prisma.$transaction(async (tx) => {
+        const latest = await tx.policyVersion.findFirst({
+            where: { kind },
+            orderBy: { version: 'desc' },
+            select: { version: true },
+        })
+        await tx.policyVersion.updateMany({ where: { kind, isCurrent: true }, data: { isCurrent: false } })
+        const version = (latest?.version ?? 0) + 1
+        const policy = await tx.policyVersion.create({
+            data: {
+                kind,
+                version,
+                title,
+                content,
+                isCurrent: true,
+                requiresReconsent: kind === 'COOKIE' && requiresReconsent,
+                publishedById: admin.id,
+            },
+        })
+        await tx.siteSetting.upsert({
+            where: { key: LEGAL_POLICY_DRAFT_KEYS[kind] },
+            update: { value: JSON.stringify({ title, content }) },
+            create: { key: LEGAL_POLICY_DRAFT_KEYS[kind], value: JSON.stringify({ title, content }) },
+        })
+        return policy
+    })
+
+    await recordAuditLog('PUBLISH_LEGAL_POLICY', `Kind: ${kind}; Version: ${published.version}`, admin)
+    revalidatePath('/privacy')
+    revalidatePath('/cookies')
+    revalidatePath('/', 'layout')
+    return { success: true, version: published.version }
+}
+
 // --- Admin Accounts Management ---
 export async function getAdminAccounts() {
     await requireAdmin()
@@ -1246,9 +1486,12 @@ export async function getPromptPaySettings() {
         where: { key: { in: ['promptpay_id', 'promptpay_account_name'] } },
     })
     const map = Object.fromEntries(settings.map(s => [s.key, s.value]))
+    const configuredId = map['promptpay_id'] || ''
+    const accountName = map['promptpay_account_name'] || ''
+    const isConfigured = /^(?:\d{10}|\d{13})$/.test(configuredId) && Boolean(accountName.trim())
     return {
-        promptpayId: map['promptpay_id'] || '1340390001991',
-        accountName: map['promptpay_account_name'] || 'นายฑีภากรณ์ สำเภา',
+        promptpayId: isConfigured ? configuredId : '',
+        accountName: isConfigured ? accountName : '',
     }
 }
 
@@ -1262,20 +1505,34 @@ export async function savePromptPaySettings(data: { promptpayId: string; account
         return { error: 'หมายเลขพร้อมเพย์ต้องเป็นเบอร์โทรศัพท์ (10 หลัก) หรือเลขบัตรประชาชน (13 หลัก)' }
     }
 
-    await prisma.siteSetting.upsert({
-        where: { key: 'promptpay_id' },
-        update: { value: cleanId },
-        create: { key: 'promptpay_id', value: cleanId },
-    })
-
-    await prisma.siteSetting.upsert({
-        where: { key: 'promptpay_account_name' },
-        update: { value: data.accountName.trim() },
-        create: { key: 'promptpay_account_name', value: data.accountName.trim() },
-    })
+    await prisma.$transaction([
+        prisma.siteSetting.upsert({
+            where: { key: 'promptpay_id' },
+            update: { value: cleanId },
+            create: { key: 'promptpay_id', value: cleanId },
+        }),
+        prisma.siteSetting.upsert({
+            where: { key: 'promptpay_account_name' },
+            update: { value: data.accountName.trim() },
+            create: { key: 'promptpay_account_name', value: data.accountName.trim() },
+        }),
+    ])
 
     await recordAuditLog('UPDATE_PROMPTPAY_SETTINGS', `PromptPay ID: ${cleanId}, Name: ${data.accountName.trim()}`, admin)
     revalidatePath('/', 'layout')
     revalidatePath('/order')
     return { success: true }
+}
+
+export async function saveMemberPinEnabled(enabled: boolean) {
+    const admin = await requireAdmin();
+    if (typeof enabled !== 'boolean') return { error: 'สถานะ PIN ไม่ถูกต้อง' };
+    await prisma.siteSetting.upsert({
+        where: { key: 'member_pin_enabled' },
+        create: { key: 'member_pin_enabled', value: String(enabled) },
+        update: { value: String(enabled) },
+    });
+    await recordAuditLog('CHANGE_MEMBER_PIN', `Enabled: ${enabled}`, admin);
+    revalidatePath('/', 'layout');
+    return { success: true };
 }

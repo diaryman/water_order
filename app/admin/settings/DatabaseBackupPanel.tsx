@@ -7,7 +7,7 @@ export default function DatabaseBackupPanel() {
                 <i className="bi bi-database-down me-2 text-primary"></i>สำรองฐานข้อมูล (Database Backup)
             </h2>
             <p className="text-muted small mb-4">
-                ดาวน์โหลดไฟล์ฐานข้อมูล SQLite (`dev.db`) ทั้งหมดเก็บไว้เป็นสำเนาสำรองก่อนอัปเดตหรือปรับปรุงระบบ
+                ดาวน์โหลดไฟล์สำรองชุดเดียวที่รวม snapshot ฐานข้อมูลและไฟล์อัปโหลดไว้ด้วยกัน
             </p>
 
             <div className="card p-4 border rounded-3 shadow-sm bg-white">
@@ -15,11 +15,11 @@ export default function DatabaseBackupPanel() {
                     <div>
                         <div className="fw-bold mb-1">สำเนาฐานข้อมูลล่าสุด (Snapshot)</div>
                         <div className="small text-muted">
-                            ประกอบด้วยข้อมูลคำสั่งซื้อ รอบสั่งซื้อ สมาชิก สินค้า บัญชี และบันทึกกิจกรรมทั้งหมด (เฉพาะแอดมินที่เข้าสู่ระบบเท่านั้น)
+                            รวมข้อมูลใน SQLite และ `public/uploads/` (รูปสลิปและไฟล์อัปโหลด) ดาวน์โหลดได้เฉพาะแอดมินที่เข้าสู่ระบบ
                         </div>
                     </div>
                     <a href="/api/admin/backup" className="btn btn-primary fw-semibold flex-shrink-0">
-                        <i className="bi bi-download me-2"></i>ดาวน์โหลดไฟล์ .db
+                        <i className="bi bi-download me-2"></i>ดาวน์โหลดไฟล์ .tar.gz
                     </a>
                 </div>
             </div>

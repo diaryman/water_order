@@ -4,6 +4,7 @@ import { randomInt } from 'crypto';
 import { headers } from 'next/headers';
 import bcrypt from 'bcryptjs';
 import prisma from '@/lib/prisma';
+import { getMemberPinSettings } from '@/lib/member-pin-settings';
 import { checkRateLimit } from '@/lib/ratelimit';
 import {
     isValidMemberPin,
@@ -17,6 +18,21 @@ import {
     requireAdmin,
     recordAuditLog,
 } from '@/lib/auth';
+
+export async function getMemberPinEnabled() {
+    return (await getMemberPinSettings()).enabled;
+}
+
+export async function loginMemberWithoutPin(memberId: number) {
+    if ((await getMemberPinSettings()).enabled) {
+        return { success: false, error: 'ระบบเปิดใช้ PIN แล้ว กรุณาเปิดหน้าต่างยืนยันใหม่' };
+    }
+    if (!Number.isInteger(memberId) || memberId <= 0) return { success: false, error: 'สมาชิกไม่ถูกต้อง' };
+    const member = await prisma.member.findUnique({ where: { id: memberId } });
+    if (!member) return { success: false, error: 'ไม่พบสมาชิก' };
+    await createMemberSessionCookie({ ...member, pinChangedAt: member.pinChangedAt ?? new Date(0), withoutPin: true });
+    return { success: true, member: { id: member.id, name: member.name, groupId: member.groupId } };
+}
 
 const AUTH_WINDOW_MS = 15 * 60 * 1000;
 
@@ -225,7 +241,7 @@ export async function issueMemberPinSetupCode(memberId: number) {
         where: { id: member.id },
         data: {
             pinHash: null,
-            pinChangedAt: null,
+            pinChangedAt: new Date(),
             pinMustChange: false,
             pinSetupCodeHash: codeHash,
             pinSetupExpiresAt: expiresAt,
@@ -281,7 +297,7 @@ export async function issueMemberPinSetupCodes(memberIds: number[]) {
                 where: { id: memberId },
                 data: {
                     pinHash: null,
-                    pinChangedAt: null,
+                    pinChangedAt: new Date(),
                     pinMustChange: false,
                     pinSetupCodeHash: codeHash,
                     pinSetupExpiresAt: expiresAt,

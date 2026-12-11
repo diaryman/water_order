@@ -6,7 +6,6 @@ import Link from 'next/link';
 import Image from 'next/image';
 import {
     getAdminOrdersFiltered,
-    getAdminOrders,
     updateOrderStatus,
     bulkUpdateOrderStatus,
     deleteOrder,
@@ -19,6 +18,8 @@ import { getRounds } from '@/app/actions';
 import { ConfirmModal } from '@/app/components/ConfirmModal';
 import { useToast } from '@/app/components/ToastProvider';
 import { exportOrdersToExcel } from '@/app/admin/utils/excelExport';
+import { loadAllAdminOrders } from '@/app/admin/utils/loadAllAdminOrders';
+import { canTransitionOrderStatus } from '@/lib/order-status-policy';
 
 type EditItem = { productId: number; name: string; price: number; quantity: number };
 type EditState = { orderId: number; memberId: number; groupId: number; items: EditItem[] } | null;
@@ -162,7 +163,7 @@ function AdminOrdersContent() {
     async function handleExportExcel() {
         setExporting(true);
         try {
-            const fullOrders = await getAdminOrders(Number(selectedRound));
+            const fullOrders = await loadAllAdminOrders(Number(selectedRound));
             const roundObj = rounds.find(r => r.id === Number(selectedRound));
             exportOrdersToExcel(fullOrders, roundObj ? `orders_${roundObj.roundName}` : 'orders_all');
             success(`ส่งออก Excel (${fullOrders.length} รายการ) สำเร็จ`);
@@ -220,6 +221,14 @@ function AdminOrdersContent() {
         if (!editState || editState.items.find(i => i.productId === product.id)) return;
         setEditState({ ...editState, items: [...editState.items, { productId: product.id, name: product.name, price: product.price, quantity: 1 }] });
     }
+
+    const selectedOrders = orders.filter(order => selectedIds.has(order.id));
+    const allSelectedOrdersLoaded = selectedOrders.length === selectedIds.size;
+    const bulkStatusOptions = allSelectedOrdersLoaded && selectedOrders.length > 0
+        ? ['PENDING', 'SLIP_REVIEW', 'PAID', 'COMPLETED', 'CANCELLED'].filter(status =>
+            selectedOrders.every(order => canTransitionOrderStatus(order.status, status))
+        )
+        : [];
 
     async function confirmAction() {
         try {
@@ -382,10 +391,38 @@ function AdminOrdersContent() {
             {selectedIds.size > 0 && (
                 <div className="d-flex align-items-center gap-2 mb-3 p-3 rounded-3 border bg-white shadow-sm flex-wrap">
                     <span className="fw-bold text-primary me-2">เลือก {selectedIds.size} รายการ</span>
-                    <button className="btn btn-sm btn-outline-warning text-dark" disabled={bulkSaving} onClick={() => handleBulkStatus('PENDING')}>รอตรวจสอบ</button>
-                    <button className="btn btn-sm btn-outline-primary" disabled={bulkSaving} onClick={() => handleBulkStatus('PAID')}>ชำระแล้ว</button>
-                    <button className="btn btn-sm btn-success" disabled={bulkSaving} onClick={() => handleBulkStatus('COMPLETED')}>ส่งของแล้ว</button>
-                    <button className="btn btn-sm btn-outline-danger" disabled={bulkSaving} onClick={() => handleBulkStatus('CANCELLED')}>ยกเลิก</button>
+                    {bulkStatusOptions.map(status => {
+                        const label: Record<string, string> = {
+                            PENDING: 'รอตรวจสอบ',
+                            SLIP_REVIEW: 'รอตรวจสลิป',
+                            PAID: 'ชำระแล้ว',
+                            COMPLETED: 'ส่งของแล้ว',
+                            CANCELLED: 'ยกเลิก',
+                        };
+                        const buttonClass = status === 'COMPLETED'
+                            ? 'btn-success'
+                            : status === 'CANCELLED'
+                                ? 'btn-outline-danger'
+                                : status === 'PENDING'
+                                    ? 'btn-outline-warning text-dark'
+                                    : 'btn-outline-primary';
+                        return (
+                            <button
+                                key={status}
+                                className={`btn btn-sm ${buttonClass}`}
+                                disabled={bulkSaving}
+                                onClick={() => handleBulkStatus(status)}
+                            >
+                                {label[status]}
+                            </button>
+                        );
+                    })}
+                    {!allSelectedOrdersLoaded && (
+                        <span className="small text-warning">มีรายการที่เลือกอยู่นอกหน้าปัจจุบัน กรุณาล้างการเลือกก่อน</span>
+                    )}
+                    {allSelectedOrdersLoaded && bulkStatusOptions.length === 0 && (
+                        <span className="small text-muted">ไม่มีสถานะถัดไปที่ทำได้สำหรับรายการที่เลือก</span>
+                    )}
                     <button className="btn btn-sm btn-outline-secondary ms-auto" onClick={() => setSelectedIds(new Set())}>ล้างเลือก</button>
                 </div>
             )}
@@ -482,7 +519,7 @@ function AdminOrdersContent() {
                                             </td>
                                             <td className="text-end pe-3 text-nowrap">
                                                 <div className="d-inline-flex gap-1">
-                                                    {(order.status === 'PENDING' || order.status === 'SLIP_REVIEW') && (
+                                                    {canTransitionOrderStatus(order.status, 'PAID') && (
                                                         <button
                                                             className="btn btn-sm btn-success"
                                                             onClick={() => setConfirmData({ isOpen: true, type: 'status', id: order.id, newStatus: 'PAID' })}
@@ -490,7 +527,7 @@ function AdminOrdersContent() {
                                                             อนุมัติ
                                                         </button>
                                                     )}
-                                                    {order.status === 'PAID' && (
+                                                    {canTransitionOrderStatus(order.status, 'COMPLETED') && (
                                                         <button
                                                             className="btn btn-sm btn-primary"
                                                             onClick={() => setConfirmData({ isOpen: true, type: 'status', id: order.id, newStatus: 'COMPLETED' })}

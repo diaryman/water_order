@@ -14,11 +14,18 @@ export async function GET(request: NextRequest) {
     const orderId = searchParams.get('orderId');
     const amountParam = searchParams.get('amount');
 
-    // ดึง PromptPay ID จาก SiteSetting ถ้ามี หากไม่มีใช้ค่า Default
-    const promptpaySetting = await prisma.siteSetting.findUnique({
-        where: { key: 'promptpay_id' },
+    const promptpaySettings = await prisma.siteSetting.findMany({
+        where: { key: { in: ['promptpay_id', 'promptpay_account_name'] } },
     });
-    const promptpayId = promptpaySetting?.value || '1340390001991';
+    const promptpayValues = Object.fromEntries(promptpaySettings.map(setting => [setting.key, setting.value]));
+    const promptpayId = promptpayValues['promptpay_id'] || '';
+    const accountName = promptpayValues['promptpay_account_name'] || '';
+    if (!/^(?:\d{10}|\d{13})$/.test(promptpayId) || !accountName.trim()) {
+        return NextResponse.json(
+            { error: 'ผู้ดูแลระบบยังไม่ได้ตั้งค่าบัญชี PromptPay ที่ถูกต้อง' },
+            { status: 503 },
+        );
+    }
 
     let totalAmount = 0;
 

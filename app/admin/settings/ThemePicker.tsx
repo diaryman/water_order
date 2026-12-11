@@ -5,11 +5,11 @@ import { useRouter } from 'next/navigation';
 import { setTheme } from '@/app/admin/actions';
 
 const themeGroups = [{ label: 'ธีมระบบ', themes: [
-    { id: 'ocean', name: 'Aqua Modern', nameEn: 'Aqua Modern', desc: 'ฟ้า สะอาด อ่านง่าย', cls: 'prev-ocean', icon: 'bi-water', activeColor: '#0284c7' },
-    { id: 'nature', name: 'Nature', nameEn: 'Nature', desc: 'เขียว สดชื่น', cls: 'prev-nature', icon: 'bi-tree-fill', activeColor: '#16a34a' },
-    { id: 'sunrise', name: 'Sunrise', nameEn: 'Sunrise', desc: 'ส้ม อบอุ่น', cls: 'prev-sunrise', icon: 'bi-sunrise-fill', activeColor: '#ea580c' },
-    { id: 'violet', name: 'Violet', nameEn: 'Violet', desc: 'ม่วง ทันสมัย', cls: 'prev-violet', icon: 'bi-gem', activeColor: '#7c3aed' },
-    { id: 'slate', name: 'Slate', nameEn: 'Slate', desc: 'เข้ม มินิมอล', cls: 'prev-slate', icon: 'bi-circle-half', activeColor: '#475569' },
+    { id: 'ocean', name: 'Aqua Modern', nameEn: 'Aqua Modern', desc: 'อควา สุขุม สบายตา', cls: 'prev-ocean', icon: 'bi-water', activeColor: '#0b7285' },
+    { id: 'nature', name: 'Nature', nameEn: 'Nature', desc: 'เขียวธรรมชาติ อบอุ่น', cls: 'prev-nature', icon: 'bi-tree-fill', activeColor: '#2f7a4f' },
+    { id: 'sunrise', name: 'Sunrise', nameEn: 'Sunrise', desc: 'แอมเบอร์ นุ่มนวล', cls: 'prev-sunrise', icon: 'bi-sunrise-fill', activeColor: '#b45309' },
+    { id: 'violet', name: 'Violet', nameEn: 'Violet', desc: 'ม่วงอ่อน ร่วมสมัย', cls: 'prev-violet', icon: 'bi-gem', activeColor: '#6d55a5' },
+    { id: 'slate', name: 'Slate', nameEn: 'Slate', desc: 'เทาโมเดิร์น เรียบคม', cls: 'prev-slate', icon: 'bi-circle-half', activeColor: '#475569' },
     { id: 'dark-night', name: 'Dark Night', nameEn: 'Dark Night', desc: 'โหมดกลางคืน', cls: 'prev-dark-night', icon: 'bi-moon-stars-fill', activeColor: '#38bdf8' },
 ] }];
 
@@ -83,9 +83,11 @@ export default function ThemePicker({ currentTheme }: { currentTheme: string }) 
                     <div className="row g-3">
                         {group.themes.map(t => (
                             <div key={t.id} className="col-6 col-md-4 col-lg-3">
-                                <div
+                                <button
+                                    type="button"
                                     className={`t-preview ${t.cls} ${active === t.id ? 'active' : ''}`}
                                     onClick={() => handleSelect(t.id)}
+                                    aria-pressed={active === t.id}
                                     style={{
                                         cursor: isPending ? 'wait' : 'pointer',
                                         opacity: isPending ? 0.7 : 1,
@@ -94,24 +96,38 @@ export default function ThemePicker({ currentTheme }: { currentTheme: string }) 
                                         transition: 'all 0.2s ease',
                                     }}
                                 >
-                                    <div className="t-prev-header" style={{ padding: '16px 12px' }}>
-                                        <i className={`bi ${t.icon} fs-2 d-block mb-1`}></i>
-                                        <span style={{ fontSize: '0.85rem', fontWeight: 700 }}>{t.name}</span>
+                                    <div className="t-prev-header">
+                                        <div className="t-prev-brand">
+                                            <span className="t-prev-logo"><i className={`bi ${t.icon}`}></i></span>
+                                            <strong>ระบบสั่งน้ำดื่ม</strong>
+                                        </div>
+                                        <small className="t-prev-kicker">ภาพรวมรอบปัจจุบัน</small>
+                                        <span className="t-prev-title">{t.name}</span>
+                                        <div className="t-prev-actions">
+                                            <span className="t-prev-primary">สั่งซื้อ</span>
+                                            <span className="t-prev-secondary">ออเดอร์</span>
+                                        </div>
                                     </div>
-                                    <div className="t-prev-body" style={{ padding: '8px 10px' }}>
-                                        <div className="t-prev-stat mb-1">🫙 น้ำเล็ก: 12</div>
-                                        <div className="t-prev-stat">🪣 น้ำใหญ่: 8</div>
+                                    <div className="t-prev-body">
+                                        <div className="t-prev-stats">
+                                            <div className="t-prev-stat"><small>แพ็คเล็ก</small><strong>12</strong></div>
+                                            <div className="t-prev-stat"><small>แพ็คใหญ่</small><strong>8</strong></div>
+                                        </div>
+                                        <div className="t-prev-mini-card">
+                                            <small>สถานะรอบ</small>
+                                            <span><i className="bi bi-circle-fill"></i> กำลังเปิดรับ</span>
+                                        </div>
                                     </div>
-                                    <div className="text-center py-2" style={{ background: active === t.id ? `${t.activeColor}18` : '#f8f9fa', minHeight: '30px' }}>
+                                    <div className={`t-prev-footer ${active === t.id ? 'is-active' : ''}`}>
                                         {active === t.id ? (
-                                            <span className="badge rounded-pill px-2" style={{ background: t.activeColor, color: '#fff', fontSize: '0.68rem' }}>
+                                            <span className="badge rounded-pill px-2">
                                                 <i className="bi bi-check2-circle me-1"></i>ใช้อยู่
                                             </span>
                                         ) : (
-                                            <span style={{ fontSize: '0.68rem', color: '#9ca3af' }}>คลิกเพื่อใช้</span>
+                                            <span>คลิกเพื่อใช้ธีม</span>
                                         )}
                                     </div>
-                                </div>
+                                </button>
                                 <div className="text-center mt-2">
                                     <strong className="small">{t.nameEn}</strong>
                                     <div className="text-muted mt-1" style={{ fontSize: '0.72rem', lineHeight: 1.3 }}>{t.desc}</div>

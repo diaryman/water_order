@@ -1,9 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
     changeMemberPinFromSharedDefault,
     loginMember,
+    getMemberPinEnabled,
+    loginMemberWithoutPin,
     setupMemberPin,
 } from '@/app/member-auth-actions';
 
@@ -20,6 +22,10 @@ export default function MemberPinDialog({
     onAuthenticated: (member: AuthenticatedMember) => void;
     onClose: () => void;
 }) {
+    const [pinEnabled, setPinEnabled] = useState<boolean | null>(null);
+    useEffect(() => {
+        getMemberPinEnabled().then(setPinEnabled).catch(() => setPinEnabled(true));
+    }, []);
     const [mode, setMode] = useState<'login' | 'setup' | 'change'>('login');
     const [pin, setPin] = useState('');
     const [confirmPin, setConfirmPin] = useState('');
@@ -34,7 +40,9 @@ export default function MemberPinDialog({
         setSubmitting(true);
 
         try {
-            const result = mode === 'login'
+            const result = pinEnabled === false
+                ? await loginMemberWithoutPin(memberId)
+                : mode === 'login'
                 ? await loginMember(memberId, pin)
                 : mode === 'setup'
                     ? await setupMemberPin(memberId, setupCode, pin, confirmPin)
@@ -65,6 +73,21 @@ export default function MemberPinDialog({
         } finally {
             setSubmitting(false);
         }
+    }
+
+    if (pinEnabled !== true) {
+        return (
+            <div className="modal show d-block" role="dialog" aria-modal="true" aria-label="ยืนยันสมาชิก" style={{ backgroundColor: 'rgba(0,0,0,0.5)' }}>
+                <div className="modal-dialog modal-dialog-centered"><form className="modal-content p-4" onSubmit={handleSubmit}>
+                    <h2 className="fs-5">ยืนยันสมาชิก {memberName}</h2>
+                    {error && <p role="alert" className="text-danger">{error}</p>}
+                    <div className="d-flex gap-2">
+                        <button className="btn btn-primary" disabled={pinEnabled === null || submitting}>{pinEnabled === null ? 'กำลังโหลด...' : 'ยืนยันและดำเนินการต่อ'}</button>
+                        <button type="button" className="btn btn-secondary" onClick={onClose}>ยกเลิก</button>
+                    </div>
+                </form></div>
+            </div>
+        );
     }
 
     return (

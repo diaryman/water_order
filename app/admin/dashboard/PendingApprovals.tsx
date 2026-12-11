@@ -23,11 +23,12 @@ interface PendingOrder {
 
 interface PendingApprovalsProps {
   orders: PendingOrder[];
+  totalCount: number;
   onStatusChange?: () => void;
   onPreviewSlip?: (url: string) => void;
 }
 
-export default function PendingApprovals({ orders, onStatusChange, onPreviewSlip }: PendingApprovalsProps) {
+export default function PendingApprovals({ orders, totalCount, onStatusChange, onPreviewSlip }: PendingApprovalsProps) {
   const { success, error } = useToast();
   const [updating, setUpdating] = useState<number | null>(null);
   const [confirmState, setConfirmState] = useState<{
@@ -74,7 +75,7 @@ export default function PendingApprovals({ orders, onStatusChange, onPreviewSlip
         <div className="card-header bg-white border-bottom py-3 d-flex justify-content-between align-items-center">
           <h5 className="card-title mb-0 fw-bold fs-6">
             <i className="bi bi-exclamation-diamond text-warning me-2"></i>
-            รายการรออนุมัติ / ตรวจสลิป ({pendingOrders.length})
+            รายการรออนุมัติ / ตรวจสลิป ({totalCount})
           </h5>
           <Link href="/admin/orders?status=SLIP_REVIEW" className="btn btn-sm btn-outline-primary">
             จัดการทั้งหมด
@@ -154,6 +155,11 @@ export default function PendingApprovals({ orders, onStatusChange, onPreviewSlip
             </tbody>
           </table>
         </div>
+        {totalCount > pendingOrders.length && (
+          <div className="border-top px-3 py-2 small text-muted">
+            แสดงรายการเก่าที่สุด {pendingOrders.length} จากทั้งหมด {totalCount} รายการ
+          </div>
+        )}
       </div>
 
       <ConfirmModal

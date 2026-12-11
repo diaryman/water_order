@@ -1,6 +1,6 @@
 import { getOrder } from '@/app/receipt/actions';
 import { getTheme } from '@/app/admin/actions';
-import { getPromptPayConfig } from '@/app/actions';
+import { getPaymentMethods, getPromptPayConfig } from '@/app/actions';
 import Link from 'next/link';
 import PaymentClient from './PaymentClient';
 import { getMemberSession } from '@/lib/auth';
@@ -8,10 +8,11 @@ import { getMemberSession } from '@/lib/auth';
 export default async function PaymentPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
     const member = await getMemberSession();
-    const [order, theme, promptPayConfig] = await Promise.all([
+    const [order, theme, promptPayConfig, paymentMethods] = await Promise.all([
         member ? getOrder(Number(id)) : Promise.resolve(null),
         getTheme(),
         getPromptPayConfig(),
+        getPaymentMethods(),
     ]);
 
     if (!order) {
@@ -66,7 +67,7 @@ export default async function PaymentPage({ params }: { params: Promise<{ id: st
 
     return (
         <div data-theme={theme} className="theme-page">
-            <PaymentClient order={order} theme={theme} promptPayConfig={promptPayConfig} />
+            <PaymentClient order={order} theme={theme} promptPayConfig={promptPayConfig} paymentMethods={paymentMethods} />
         </div>
     );
 }

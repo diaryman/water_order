@@ -9,15 +9,24 @@ import OrgSettingsForm from './OrgSettingsForm';
 import AdminAccountsPanel from './AdminAccountsPanel';
 import DatabaseBackupPanel from './DatabaseBackupPanel';
 import AnnouncementSettingsForm from './AnnouncementSettingsForm';
-import type { AdminAiSettings, AnnouncementSettings, OrgSettings } from '@/app/admin/actions';
+import PinAnnouncementSettingsForm from './PinAnnouncementSettingsForm';
+import LegalPoliciesPanel from './LegalPoliciesPanel';
+import type {
+    AdminAiSettings,
+    AnnouncementSettings,
+    LegalPolicyAdminData,
+    PinAnnouncementSettings,
+    OrgSettings,
+} from '@/app/admin/actions';
 
-type TabKey = 'payment' | 'ai' | 'org' | 'announcement' | 'admins' | 'appearance' | 'backup';
+type TabKey = 'payment' | 'ai' | 'org' | 'announcement' | 'privacy' | 'admins' | 'appearance' | 'backup';
 
 const TABS: { key: TabKey; label: string; icon: string }[] = [
     { key: 'payment', label: 'บัญชีรับเงิน PromptPay', icon: 'bi-qr-code-scan' },
     { key: 'ai', label: 'ระบบ AI ตรวจสลิป', icon: 'bi-cpu' },
     { key: 'org', label: 'ข้อมูลองค์กร/จุดรับ', icon: 'bi-building' },
     { key: 'announcement', label: 'ประกาศหน้าเว็บ', icon: 'bi-megaphone' },
+    { key: 'privacy', label: 'ความเป็นส่วนตัว/คุกกี้', icon: 'bi-shield-check' },
     { key: 'admins', label: 'ผู้ดูแลระบบ', icon: 'bi-shield-lock' },
     { key: 'appearance', label: 'ธีมและเลย์เอาต์', icon: 'bi-palette' },
     { key: 'backup', label: 'สำรองข้อมูล', icon: 'bi-database-down' },
@@ -30,6 +39,8 @@ export default function SettingsTabs({
     promptpaySettings,
     orgSettings,
     announcementSettings,
+    pinAnnouncementSettings,
+    legalPolicyData,
     adminAccounts,
     currentAdminId,
 }: {
@@ -39,6 +50,8 @@ export default function SettingsTabs({
     promptpaySettings: { promptpayId: string; accountName: string };
     orgSettings: OrgSettings;
     announcementSettings: AnnouncementSettings;
+    pinAnnouncementSettings: PinAnnouncementSettings;
+    legalPolicyData: LegalPolicyAdminData;
     adminAccounts: { id: number; username: string; createdAt: Date | string }[];
     currentAdminId: number | null;
 }) {
@@ -70,7 +83,14 @@ export default function SettingsTabs({
                 {activeTab === 'payment' && <PromptPaySettingsForm current={promptpaySettings} />}
                 {activeTab === 'ai' && <AiSettingsForm current={aiSettings} />}
                 {activeTab === 'org' && <OrgSettingsForm current={orgSettings} />}
-                {activeTab === 'announcement' && <AnnouncementSettingsForm current={announcementSettings} />}
+                {activeTab === 'announcement' && (
+                    <>
+                        <AnnouncementSettingsForm current={announcementSettings} />
+                        <hr className="my-2" />
+                        <PinAnnouncementSettingsForm current={pinAnnouncementSettings} />
+                    </>
+                )}
+                {activeTab === 'privacy' && <LegalPoliciesPanel initialData={legalPolicyData} />}
                 {activeTab === 'admins' && <AdminAccountsPanel initialAdmins={adminAccounts} currentAdminId={currentAdminId} />}
                 {activeTab === 'appearance' && (
                     <>

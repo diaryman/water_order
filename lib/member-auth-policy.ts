@@ -9,9 +9,15 @@ export function isValidMemberSetupCode(value: unknown): value is string {
 }
 
 export function isCurrentMemberSession(
-    payload: { type?: unknown; id?: unknown; pinChangedAt?: unknown },
+    payload: { type?: unknown; id?: unknown; pinChangedAt?: unknown; withoutPin?: unknown },
     member: { id: number; pinHash: string | null; pinChangedAt: Date | null; pinMustChange: boolean },
+    pinEnabled = true,
 ): boolean {
+    if (payload.withoutPin === true) {
+        return !pinEnabled && payload.type === 'member' && Number(payload.id) === member.id
+            && typeof payload.pinChangedAt === 'number'
+            && payload.pinChangedAt === (member.pinChangedAt?.getTime() ?? 0);
+    }
     return payload.type === 'member'
         && Number(payload.id) === member.id
         && Number.isFinite(Number(payload.pinChangedAt))

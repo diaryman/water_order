@@ -136,17 +136,26 @@ docker compose logs --tail=100 app
 1. `prisma/dev.db` — สมาชิก, ออเดอร์, settings, ประวัติ, hash PIN และข้อมูลผู้ดูแล
 2. `public/uploads/` — รูปสลิป, QR และไฟล์ที่อัปโหลด
 
-หน้า **ผู้ดูแลระบบ → ตั้งค่า → สำรองฐานข้อมูล** ดาวน์โหลด SQLite ได้ แต่ไฟล์นี้ไม่รวม `public/uploads/` เพื่อให้ได้ backup ที่สอดคล้องกันและรวมรูปภาพ ให้หยุดแอปก่อนคัดลอกทั้งสองส่วน:
+หน้า **ผู้ดูแลระบบ → ตั้งค่า → สำรองฐานข้อมูล** ดาวน์โหลดไฟล์ `.tar.gz` ที่รวม snapshot SQLite และ `public/uploads/` ไว้ในชุดเดียว โดย snapshot ฐานข้อมูลใช้ SQLite `VACUUM INTO` จึงสำรองได้ขณะระบบทำงาน แนะนำให้ดาวน์โหลดช่วงที่มีการอัปโหลดไฟล์น้อย เพราะฐานข้อมูลและไฟล์ถูก snapshot ต่อเนื่องกัน ไม่ใช่ transaction ร่วมกัน
+
+การกู้คืนต้องหยุดแอปและเก็บสำเนาชุดปัจจุบันไว้ก่อน:
 
 ```bash
 docker compose stop app
-mkdir -p /path/to/secure-backup
-cp -p prisma/dev.db /path/to/secure-backup/
-cp -a public/uploads /path/to/secure-backup/
+mkdir -p /path/to/restore-check
+tar -xzf /path/to/water-backup.tar.gz -C /path/to/restore-check
+sqlite3 /path/to/restore-check/database.sqlite 'PRAGMA integrity_check;'
+cp -p prisma/dev.db prisma/dev.db.pre-restore
+cp -a public/uploads public/uploads.pre-restore
+cp -p /path/to/restore-check/database.sqlite prisma/dev.db
+cp -a /path/to/restore-check/uploads/. public/uploads/
+sudo chown -R 1001:1001 prisma/dev.db public/uploads
 docker compose start app
 ```
 
-เก็บ backup ในที่ปลอดภัยและทดสอบการกู้คืนเป็นระยะ เพราะ backup มีข้อมูลส่วนบุคคลและข้อมูลคำสั่งซื้อ
+ก่อนทำขั้นตอนกู้คืน ให้ตรวจว่า `integrity_check` แสดง `ok` และใช้ archive ที่เชื่อถือได้เท่านั้น หากต้องการย้อนกลับ ให้หยุดแอปแล้วนำไฟล์ `*.pre-restore` กลับคืน การกู้คืนตัวอย่างนี้จะไม่ลบไฟล์อัปโหลดส่วนเกินที่เกิดหลัง backup
+
+เก็บ backup ในที่ปลอดภัยและทดสอบการกู้คืนเป็นระยะ เพราะ backup มีข้อมูลส่วนบุคคล, สลิป และข้อมูลคำสั่งซื้อ
 
 การกู้คืน: หยุดแอป, สำรองชุดปัจจุบันไว้ก่อน, แทนที่ `prisma/dev.db` และ `public/uploads/` ด้วยชุด backup เดียวกัน, คืนสิทธิ์ให้ UID `1001`, แล้วเริ่มแอปใหม่ อย่ากู้เฉพาะฐานข้อมูลหรือโฟลเดอร์รูปจากคนละเวลาโดยไม่ตรวจสอบ
 

@@ -9,6 +9,12 @@ import { getAuthenticatedMember } from '@/app/member-auth-actions';
 import { useToast } from '@/app/components/ToastProvider';
 import PickupPassModal from '@/app/components/PickupPassModal';
 import MemberPinDialog from '@/app/components/MemberPinDialog';
+import {
+    getFunctionalStorageItem,
+    hasFunctionalStorageConsent,
+    removeBrowserStorageItem,
+    setFunctionalStorageItem,
+} from '@/lib/browser-consent';
 
 type Member = { id: number; name: string; groupId: number };
 type Group = { id: number; name: string; members: Member[] };
@@ -33,6 +39,8 @@ type UploadedSlip = {
 
 const STEPS = ['เลือกผู้รับและสินค้า', 'ชำระเงินและแนบสลิป', 'เสร็จสมบูรณ์'];
 const ORDER_DRAFT_KEY = 'water_order_draft_v1';
+const MEMBER_SEARCH_MIN_LENGTH = 2;
+const MEMBER_SEARCH_RESULT_LIMIT = 8;
 
 const StepNavigator = ({ step }: { step: number }) => (
     <div style={{ background: 'var(--w-surface)', borderBottom: '1px solid var(--w-border)', padding: '0.65rem 0' }} role="navigation" aria-label="ขั้นตอนการสั่งซื้อ">
@@ -117,7 +125,8 @@ export default function OrderPage() {
         );
 
         try {
-            const savedDraft = sessionStorage.getItem(ORDER_DRAFT_KEY);
+            const canUseFunctionalStorage = hasFunctionalStorageConsent();
+            const savedDraft = canUseFunctionalStorage ? getFunctionalStorageItem(ORDER_DRAFT_KEY, 'session') : null;
             if (savedDraft) {
                 const draft = JSON.parse(savedDraft);
                 if (draft.selectedGroupId) setSelectedGroupId(Number(draft.selectedGroupId));
@@ -128,27 +137,28 @@ export default function OrderPage() {
                 else if (draft.step === 2 || draft.step === 1) setStep(1);
                 setDraftRestored(Boolean(Object.values(draft.cart || {}).some((q: any) => Number(q) > 0)));
             } else {
-                const savedGroupId = localStorage.getItem('water_selectedGroupId');
-                const savedMemberId = localStorage.getItem('water_selectedMemberId');
+                const savedGroupId = canUseFunctionalStorage ? getFunctionalStorageItem('water_selectedGroupId') : null;
+                const savedMemberId = canUseFunctionalStorage ? getFunctionalStorageItem('water_selectedMemberId') : null;
                 if (savedGroupId) setSelectedGroupId(Number(savedGroupId));
                 if (savedMemberId) setSelectedMemberId(Number(savedMemberId));
                 if (!savedMemberId) setShowMemberPicker(true);
             }
         } catch {
-            sessionStorage.removeItem(ORDER_DRAFT_KEY);
+            removeBrowserStorageItem(ORDER_DRAFT_KEY, 'session');
         } finally {
             setDraftHydrated(true);
         }
     }, []);
 
     useEffect(() => {
-        if (selectedGroupId) localStorage.setItem('water_selectedGroupId', String(selectedGroupId));
-        if (selectedMemberId) localStorage.setItem('water_selectedMemberId', String(selectedMemberId));
+        if (!hasFunctionalStorageConsent()) return;
+        if (selectedGroupId) setFunctionalStorageItem('water_selectedGroupId', String(selectedGroupId));
+        if (selectedMemberId) setFunctionalStorageItem('water_selectedMemberId', String(selectedMemberId));
     }, [selectedGroupId, selectedMemberId]);
 
     useEffect(() => {
-        if (!draftHydrated || step === 3) return;
-        sessionStorage.setItem(
+        if (!draftHydrated || step === 3 || !hasFunctionalStorageConsent()) return;
+        setFunctionalStorageItem(
             ORDER_DRAFT_KEY,
             JSON.stringify({
                 step,
@@ -157,7 +167,8 @@ export default function OrderPage() {
                 cart,
                 uploadedSlips,
                 savedAt: Date.now(),
-            })
+            }),
+            'session',
         );
     }, [draftHydrated, step, selectedGroupId, selectedMemberId, cart, uploadedSlips]);
 
@@ -170,16 +181,16 @@ export default function OrderPage() {
         [allMembersWithGroup, selectedMemberId]
     );
 
-    const filteredMembers = useMemo(() => {
+    const matchingMembers = useMemo(() => {
         const q = memberQuery.trim().toLowerCase();
+        if (q.length < MEMBER_SEARCH_MIN_LENGTH) return [];
+
         return allMembersWithGroup.filter(m => {
             if (selectedGroupId && m.groupId !== Number(selectedGroupId)) return false;
-            if (q) {
-                return m.name.toLowerCase().includes(q) || m.groupName.toLowerCase().includes(q);
-            }
-            return true;
+            return m.name.toLowerCase().includes(q) || m.groupName.toLowerCase().includes(q);
         });
     }, [allMembersWithGroup, selectedGroupId, memberQuery]);
+    const filteredMembers = matchingMembers.slice(0, MEMBER_SEARCH_RESULT_LIMIT);
 
     const handleQuantityChange = (productId: number, change: number) => {
         setCart(prev => {
@@ -193,7 +204,7 @@ export default function OrderPage() {
     const totalItems = Object.values(cart).reduce((a, b) => a + b, 0);
 
     const clearOrderDraft = () => {
-        sessionStorage.removeItem(ORDER_DRAFT_KEY);
+        removeBrowserStorageItem(ORDER_DRAFT_KEY, 'session');
         setCart({});
         setUploadedSlips([]);
         setDraftRestored(false);
@@ -337,7 +348,7 @@ export default function OrderPage() {
                             product: { name: product.name },
                         })),
                 });
-                sessionStorage.removeItem(ORDER_DRAFT_KEY);
+                removeBrowserStorageItem(ORDER_DRAFT_KEY, 'session');
                 setDraftRestored(false);
                 setStep(3);
                 success('บันทึกคำสั่งซื้อเรียบร้อยแล้ว');
@@ -434,31 +445,40 @@ export default function OrderPage() {
                                                 aria-label="ค้นหาชื่อสมาชิก"
                                             />
                                             <div className="border rounded-3 overflow-auto" style={{ maxHeight: '210px', background: 'var(--t-bg)' }}>
-                                                {filteredMembers.length === 0 ? (
+                                                {memberQuery.trim().length < MEMBER_SEARCH_MIN_LENGTH ? (
+                                                    <div className="p-3 text-center small text-muted">พิมพ์อย่างน้อย 2 ตัวอักษรเพื่อค้นหา</div>
+                                                ) : matchingMembers.length === 0 ? (
                                                     <div className="p-3 text-center small text-muted">ไม่พบรายชื่อที่ค้นหา</div>
                                                 ) : (
-                                                    filteredMembers.map(m => {
-                                                        const active = Number(selectedMemberId) === m.id;
-                                                        return (
-                                                            <button
-                                                                key={m.id}
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    setSelectedGroupId(m.groupId);
-                                                                    setSelectedMemberId(m.id);
-                                                                    setShowMemberPicker(false);
-                                                                }}
-                                                                className={`w-100 text-start btn btn-sm border-0 rounded-0 px-3 py-2 d-flex justify-content-between align-items-center ${active ? 'bg-primary text-white' : 'bg-transparent'}`}
-                                                                style={{ borderBottom: '1px solid var(--t-border)' }}
-                                                            >
-                                                                <span>
-                                                                    <strong className="d-block" style={{ fontSize: '0.86rem' }}>{m.name}</strong>
-                                                                    <small style={{ opacity: active ? 0.85 : 0.65 }}>{m.groupName}</small>
-                                                                </span>
-                                                                {active && <i className="bi bi-check-circle-fill"></i>}
-                                                            </button>
-                                                        );
-                                                    })
+                                                    <>
+                                                        {filteredMembers.map(m => {
+                                                            const active = Number(selectedMemberId) === m.id;
+                                                            return (
+                                                                <button
+                                                                    key={m.id}
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        setSelectedGroupId(m.groupId);
+                                                                        setSelectedMemberId(m.id);
+                                                                        setShowMemberPicker(false);
+                                                                    }}
+                                                                    className={`w-100 text-start btn btn-sm border-0 rounded-0 px-3 py-2 d-flex justify-content-between align-items-center ${active ? 'bg-primary text-white' : 'bg-transparent'}`}
+                                                                    style={{ borderBottom: '1px solid var(--t-border)' }}
+                                                                >
+                                                                    <span>
+                                                                        <strong className="d-block" style={{ fontSize: '0.86rem' }}>{m.name}</strong>
+                                                                        <small style={{ opacity: active ? 0.85 : 0.65 }}>{m.groupName}</small>
+                                                                    </span>
+                                                                    {active && <i className="bi bi-check-circle-fill"></i>}
+                                                                </button>
+                                                            );
+                                                        })}
+                                                        {matchingMembers.length > MEMBER_SEARCH_RESULT_LIMIT && (
+                                                            <div className="p-2 text-center small text-muted">
+                                                                พบ {matchingMembers.length} รายชื่อ — พิมพ์เพิ่มเพื่อกรองให้แคบลง
+                                                            </div>
+                                                        )}
+                                                    </>
                                                 )}
                                             </div>
                                         </div>
@@ -597,6 +617,10 @@ export default function OrderPage() {
                                     className="app-btn-ink w-100 py-2"
                                     disabled={!selectedMemberId || totalItems === 0}
                                     onClick={() => {
+                                        if (!promptPayConfig.promptpayId && paymentMethods.length === 0) {
+                                            error('ยังไม่มีช่องทางชำระเงินที่พร้อมใช้งาน กรุณาติดต่อผู้ดูแลระบบ');
+                                            return;
+                                        }
                                         if (authenticatedMember?.id === Number(selectedMemberId)) {
                                             setStep(2);
                                         } else {
@@ -604,7 +628,7 @@ export default function OrderPage() {
                                         }
                                     }}
                                 >
-                                    {authenticatedMember?.id === Number(selectedMemberId) ? 'ไปหน้าชำระเงิน' : 'ยืนยัน PIN และไปชำระเงิน'} <i className="bi bi-arrow-right"></i>
+                                    {authenticatedMember?.id === Number(selectedMemberId) ? 'ไปหน้าชำระเงิน' : 'ยืนยันตัวตน และไปชำระเงิน'} <i className="bi bi-arrow-right"></i>
                                 </button>
                                 {(!selectedMemberId || totalItems === 0) && (
                                     <div className="text-muted text-center small mt-2">
@@ -694,6 +718,7 @@ export default function OrderPage() {
                         <div className="col-lg-7">
                             <div className="p-4" style={{ background: 'var(--t-surface)', border: '1px solid var(--t-border)', borderRadius: '14px', boxShadow: 'var(--t-shadow)' }}>
                                 {/* Clean Institutional Thai QR Card */}
+                                {promptPayConfig.promptpayId ? (
                                 <div className="border rounded-3 overflow-hidden mb-4">
                                     <div style={{ background: '#0f294a', color: '#fff', padding: '10px 16px' }} className="d-flex justify-content-between align-items-center">
                                         <div>
@@ -732,6 +757,11 @@ export default function OrderPage() {
                                         </div>
                                     </div>
                                 </div>
+                                    ) : (
+                                        <div className="alert alert-warning small mb-4" role="status">
+                                            ยังไม่ได้ตั้งค่าบัญชี PromptPay — กรุณาใช้ช่องทางโอนเงินอื่นที่แสดงไว้ หรือสอบถามผู้ดูแลระบบ
+                                        </div>
+                                    )}
 
                                 {/* Slip Upload Area */}
                                 <div className="mb-3">
@@ -800,7 +830,7 @@ export default function OrderPage() {
                     </div>
                 </div>
 
-                {showQrModal && (
+                {showQrModal && promptPayConfig.promptpayId && (
                     <div className="modal fade show d-block" style={{ background: 'rgba(0,0,0,0.75)' }} onClick={() => setShowQrModal(false)}>
                         <div className="modal-dialog modal-dialog-centered" onClick={e => e.stopPropagation()}>
                             <div className="modal-content">

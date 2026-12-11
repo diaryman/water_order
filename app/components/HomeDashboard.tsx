@@ -3,19 +3,32 @@
 import { useState, useEffect, useMemo } from 'react';
 import { getSummary } from '@/app/actions';
 import { OrderRound } from '@prisma/client';
-import Link from 'next/link';
 
 type SummaryData = {
+    orderCount: number;
+    activeOrderCount: number;
+    pendingOrdersCount: number;
+    slipReviewOrdersCount: number;
+    paidOrdersCount: number;
+    completedOrdersCount: number;
+    cancelledOrdersCount: number;
+    totalUnpaid: number;
+    totalPaid: number;
     totalSmall: number;
     totalLarge: number;
     totalPrice: number;
-    orders: any[];
+    orders: {
+        id: number;
+        status: string;
+        createdAt: Date;
+        member: { name: string; groupName: string };
+        items: { quantity: number; product: { name: string; type: string } }[];
+    }[];
     topBuyers: {
         memberId: number;
         name: string;
         groupName: string;
         totalQuantity: number;
-        totalAmount: number;
         orderCount: number;
     }[];
 };
@@ -31,12 +44,12 @@ interface HomeDashboardProps {
     splitLayout?: boolean;
 }
 
-const statusConfig: Record<string, { label: string; dot: string; bg: string; color: string }> = {
-    PENDING:     { label: 'รอชำระ/ตรวจ', dot: '#d97706', bg: '#fffbeb', color: '#92400e' },
-    SLIP_REVIEW: { label: 'รอตรวจสลิป', dot: '#ea580c', bg: '#fff7ed', color: '#9a3412' },
-    PAID:        { label: 'ชำระแล้ว',   dot: '#16a34a', bg: '#f0fdf4', color: '#166534' },
-    COMPLETED:   { label: 'รับของแล้ว', dot: '#0369a1', bg: '#f0f9ff', color: '#075985' },
-    CANCELLED:   { label: 'ยกเลิก',     dot: '#dc2626', bg: '#fef2f2', color: '#991b1b' },
+const statusConfig: Record<string, { label: string; color: string; background: string }> = {
+    PENDING: { label: 'รอชำระ', color: '#92400e', background: '#fffbeb' },
+    SLIP_REVIEW: { label: 'รอตรวจสลิป', color: '#9a3412', background: '#fff7ed' },
+    PAID: { label: 'ชำระแล้ว', color: '#166534', background: '#f0fdf4' },
+    COMPLETED: { label: 'รับของแล้ว', color: '#075985', background: '#f0f9ff' },
+    CANCELLED: { label: 'ยกเลิก', color: '#991b1b', background: '#fef2f2' },
 };
 
 export default function HomeDashboard({
@@ -52,51 +65,53 @@ export default function HomeDashboard({
     const [summary, setSummary] = useState<SummaryData>(initialSummary);
     const [loading, setLoading] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
-    const [statusFilter, setStatusFilter] = useState<string>('ALL');
 
     const currentRound = rounds.find(r => r.id.toString() === selectedRound);
-    const topBuyers = summary.topBuyers || [];
-    const topBuyerMax = Math.max(1, ...topBuyers.map(buyer => buyer.totalQuantity));
 
     useEffect(() => {
-        if (selectedRound === defaultRoundId.toString()) return;
+        let isCurrent = true;
+        if (selectedRound === defaultRoundId.toString()) {
+            setSummary(initialSummary);
+            setLoading(false);
+            return () => {
+                isCurrent = false;
+            };
+        }
+
         async function fetchData() {
             setLoading(true);
             try {
                 const data = await getSummary(Number(selectedRound));
-                setSummary(data);
+                if (isCurrent) setSummary(data);
             } catch (e) {
                 console.error(e);
             } finally {
-                setLoading(false);
+                if (isCurrent) setLoading(false);
             }
         }
         fetchData();
-    }, [selectedRound, defaultRoundId]);
-
-    const activeOrdersCount = useMemo(
-        () => summary.orders.filter(o => o.status !== 'CANCELLED').length,
-        [summary.orders]
-    );
+        return () => {
+            isCurrent = false;
+        };
+    }, [selectedRound, defaultRoundId, initialSummary]);
 
     const filteredOrders = useMemo(() => {
-        return summary.orders.filter(order => {
-            if (statusFilter === 'ALL' && order.status === 'CANCELLED') return false;
-            if (statusFilter !== 'ALL' && order.status !== statusFilter) return false;
-            if (searchQuery.trim()) {
-                const q = searchQuery.trim().toLowerCase();
-                const nameMatch = order.member?.name?.toLowerCase().includes(q);
-                const groupMatch = order.member?.group?.name?.toLowerCase().includes(q);
-                const idMatch = String(order.id) === q.replace('#', '');
-                return Boolean(nameMatch || groupMatch || idMatch);
-            }
-            return true;
-        });
-    }, [summary.orders, statusFilter, searchQuery]);
+        const query = searchQuery.trim().toLocaleLowerCase();
+        if (!query) return summary.orders;
+        const orderIdQuery = query.replace(/^#/, '');
+
+        return summary.orders.filter(order =>
+            order.member.name.toLocaleLowerCase().includes(query) ||
+            order.member.groupName.toLocaleLowerCase().includes(query) ||
+            order.items.some(item => item.product.name.toLocaleLowerCase().includes(query)) ||
+            String(order.id).includes(orderIdQuery)
+        );
+    }, [summary.orders, searchQuery]);
+
+    const topBuyerMax = Math.max(1, ...summary.topBuyers.map(buyer => buyer.totalQuantity));
 
     const mainSection = (
         <div>
-            {/* Round Selector + Heading */}
             <div className="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
                 <div className="d-flex align-items-center gap-2">
                     <h2 className="h6 fw-bold mb-0" style={{ color: 'var(--w-ink)' }}>
@@ -104,7 +119,7 @@ export default function HomeDashboard({
                     </h2>
                     {!loading && (
                         <span style={{ fontSize: '0.76rem', color: 'var(--w-ink-muted)' }}>
-                            ({activeOrdersCount} ออเดอร์)
+                            ({summary.activeOrderCount} ออเดอร์)
                         </span>
                     )}
                 </div>
@@ -113,7 +128,10 @@ export default function HomeDashboard({
                     className="app-input py-1 px-2"
                     style={{ fontSize: '0.82rem', cursor: 'pointer' }}
                     value={selectedRound}
-                    onChange={e => setSelectedRound(e.target.value)}
+                    onChange={e => {
+                        setSelectedRound(e.target.value);
+                        setSearchQuery('');
+                    }}
                 >
                     {rounds.map(r => (
                         <option key={r.id} value={r.id}>
@@ -123,7 +141,6 @@ export default function HomeDashboard({
                 </select>
             </div>
 
-            {/* Unified Metric Strip */}
             {showStats && (
                 <div className="app-metric-strip mb-4">
                     <div className="app-metric-cell">
@@ -149,164 +166,155 @@ export default function HomeDashboard({
                 </div>
             )}
 
-            {/* Order Directory */}
-            <div className="app-panel overflow-hidden">
-                <div className="p-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2" style={{ borderBottom: '1px solid var(--w-border)' }}>
-                    <div className="app-segmented" role="tablist" aria-label="กรองตามสถานะ">
-                        {[
-                            { id: 'ALL', label: 'ทั้งหมด' },
-                            { id: 'PAID', label: 'ชำระแล้ว' },
-                            { id: 'SLIP_REVIEW', label: 'รอตรวจสลิป' },
-                            { id: 'PENDING', label: 'รอชำระ' },
-                            { id: 'COMPLETED', label: 'รับของแล้ว' },
-                        ].map(tab => (
-                            <button
-                                key={tab.id}
-                                type="button"
-                                role="tab"
-                                aria-selected={statusFilter === tab.id}
-                                className={statusFilter === tab.id ? 'is-active' : ''}
-                                onClick={() => setStatusFilter(tab.id)}
-                            >
-                                {tab.label}
-                            </button>
-                        ))}
-                    </div>
-
-                    <div className="position-relative" style={{ minWidth: '210px' }}>
-                        <i className="bi bi-search position-absolute" style={{ left: '10px', top: '50%', transform: 'translateY(-50%)', fontSize: '0.8rem', color: 'var(--w-ink-muted)' }}></i>
-                        <input
-                            type="search"
-                            className="app-input w-100 py-1"
-                            style={{ paddingLeft: '30px', fontSize: '0.82rem' }}
-                            placeholder="ค้นหาชื่อ, กลุ่ม, #เลข..."
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            aria-label="ค้นหาชื่อผู้สั่งซื้อ"
-                        />
-                    </div>
+            <section className="app-panel p-3 p-md-4" aria-labelledby="order-summary-title">
+                <div className="d-flex justify-content-between align-items-baseline gap-2 mb-3">
+                    <h3 id="order-summary-title" className="h6 fw-bold mb-0" style={{ color: 'var(--w-ink)' }}>
+                        สรุปสถานะออเดอร์
+                    </h3>
+                    <span style={{ fontSize: '0.72rem', color: 'var(--w-ink-muted)' }}>
+                        รอบที่เลือก
+                    </span>
                 </div>
-
                 {loading ? (
-                    <div className="p-5 text-center small" style={{ color: 'var(--w-ink-muted)' }}>
-                        <span className="spinner-border spinner-border-sm me-2"></span>กำลังโหลดรายการ...
+                    <div className="py-3 text-center small" style={{ color: 'var(--w-ink-muted)' }}>
+                        <span className="spinner-border spinner-border-sm me-2"></span>กำลังโหลดสรุป...
                     </div>
-                ) : filteredOrders.length === 0 ? (
-                    <div className="p-5 text-center" style={{ color: 'var(--w-ink-muted)' }}>
-                        <div className="fw-medium mb-1">ไม่พบรายการคำสั่งซื้อ</div>
-                        <div style={{ fontSize: '0.8rem' }}>
-                            {searchQuery || statusFilter !== 'ALL' ? 'ลองล้างตัวกรองหรือเปลี่ยนคำค้นหา' : 'ยังไม่มีผู้สั่งซื้อในรอบนี้'}
-                        </div>
+                ) : summary.activeOrderCount === 0 ? (
+                    <div className="py-3 text-center small" style={{ color: 'var(--w-ink-muted)' }}>
+                        ไม่มีรายการที่กำลังดำเนินการในรอบนี้
                     </div>
                 ) : (
-                    <div>
-                        {filteredOrders.map((order) => {
-                            const st = statusConfig[order.status] || statusConfig.PENDING;
-                            const itemsText = order.items.map((it: any) => `${it.product.name} ×${it.quantity}`).join(', ');
-                            return (
-                                <div key={order.id} className="app-order-row">
-                                    <div className="min-w-0 flex-grow-1">
-                                        <div className="d-flex align-items-baseline gap-2 flex-wrap">
-                                            <span className="tabular-nums" style={{ fontSize: '0.74rem', color: 'var(--w-ink-muted)', fontWeight: 600 }}>
-                                                #{order.id}
-                                            </span>
-                                            <span style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--w-ink)' }}>
-                                                {order.member.name}
-                                            </span>
-                                            <span style={{ fontSize: '0.76rem', color: 'var(--w-ink-muted)' }}>
-                                                {order.member.group?.name}
-                                            </span>
-                                        </div>
-                                        <div className="text-truncate mt-1" style={{ fontSize: '0.8rem', color: 'var(--w-ink-secondary)' }}>
-                                            {itemsText}
-                                        </div>
-                                    </div>
-
-                                    <div className="d-flex align-items-center gap-3 flex-shrink-0">
-                                        <div className="text-end">
-                                            <div className="tabular-nums fw-bold" style={{ fontSize: '0.9rem', color: 'var(--w-ink)' }}>
-                                                ฿{order.total.toLocaleString()}
-                                            </div>
-                                            <div style={{ fontSize: '0.7rem', color: 'var(--w-ink-muted)' }}>
-                                                {new Date(order.createdAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
-                                            </div>
-                                        </div>
-
-                                        <div className="d-flex flex-column align-items-end gap-1" style={{ minWidth: '88px' }}>
-                                            <span
-                                                className="d-inline-flex align-items-center gap-1"
-                                                style={{
-                                                    background: st.bg,
-                                                    color: st.color,
-                                                    padding: '2px 8px',
-                                                    borderRadius: '6px',
-                                                    fontSize: '0.72rem',
-                                                    fontWeight: 600,
-                                                }}
-                                            >
-                                                <span className="app-status-dot" style={{ background: st.dot }}></span>
-                                                {st.label}
-                                            </span>
-                                            {(order.status === 'PAID' || order.status === 'COMPLETED') ? (
-                                                <Link href={`/receipt/${order.id}`} target="_blank" style={{ fontSize: '0.72rem', color: 'var(--w-accent)', textDecoration: 'none', fontWeight: 600 }}>
-                                                    ใบเสร็จ <i className="bi bi-arrow-up-right"></i>
-                                                </Link>
-                                            ) : order.status === 'PENDING' ? (
-                                                <Link href={`/order/${order.id}/pay`} style={{ fontSize: '0.72rem', color: '#b45309', textDecoration: 'none', fontWeight: 600 }}>
-                                                    แนบสลิป <i className="bi bi-arrow-right"></i>
-                                                </Link>
-                                            ) : null}
-                                        </div>
-                                    </div>
+                    <div className="row g-2">
+                        {[
+                            { label: 'รอชำระ', count: summary.pendingOrdersCount, color: '#92400e', bg: '#fffbeb' },
+                            { label: 'รอตรวจสลิป', count: summary.slipReviewOrdersCount, color: '#9a3412', bg: '#fff7ed' },
+                            { label: 'ชำระแล้ว', count: summary.paidOrdersCount, color: '#166534', bg: '#f0fdf4' },
+                            { label: 'รับของแล้ว', count: summary.completedOrdersCount, color: '#075985', bg: '#f0f9ff' },
+                        ].map(status => (
+                            <div className="col-6 col-md-3" key={status.label}>
+                                <div className="rounded-3 px-3 py-2 h-100" style={{ background: status.bg, color: status.color }}>
+                                    <div className="small">{status.label}</div>
+                                    <div className="fw-bold fs-5 tabular-nums">{status.count}</div>
                                 </div>
-                            );
-                        })}
+                            </div>
+                        ))}
                     </div>
                 )}
-            </div>
+            </section>
         </div>
     );
 
     const topBuyersPanel = (
         <section className="app-panel p-3 p-md-4" aria-labelledby="top-buyers-title">
-            <div className="d-flex justify-content-between align-items-baseline mb-3">
-                <h2 id="top-buyers-title" className="h6 fw-bold mb-0" style={{ color: 'var(--w-ink)' }}>
-                    สั่งซื้อสะสมสูงสุด 5 อันดับ
-                </h2>
-                <span style={{ fontSize: '0.72rem', color: 'var(--w-ink-muted)' }}>รวมทุกรอบ</span>
+            <div className="d-flex justify-content-between align-items-baseline gap-2 mb-3">
+                <h3 id="top-buyers-title" className="h6 fw-bold mb-0" style={{ color: 'var(--w-ink)' }}>
+                    5 อันดับผู้สั่งซื้อมากที่สุด
+                </h3>
+                <span className="small text-muted">ตามจำนวนแพ็ค</span>
             </div>
-
             {loading ? (
-                <div className="py-3 text-center small" style={{ color: 'var(--w-ink-muted)' }}>กำลังคำนวณ...</div>
-            ) : topBuyers.length === 0 ? (
-                <div className="py-3 text-center small" style={{ color: 'var(--w-ink-muted)' }}>ยังไม่มีข้อมูล</div>
+                <div className="py-3 text-center small text-muted">กำลังคำนวณ...</div>
+            ) : summary.topBuyers.length === 0 ? (
+                <div className="py-3 text-center small text-muted">ยังไม่มีข้อมูลในรอบนี้</div>
             ) : (
-                <div className="d-flex flex-column gap-3">
-                    {topBuyers.map((buyer, index) => {
-                        const pct = Math.max(8, (buyer.totalQuantity / topBuyerMax) * 100);
+                <ol className="list-unstyled d-flex flex-column gap-3 mb-0">
+                    {summary.topBuyers.map((buyer, index) => (
+                        <li key={buyer.memberId}>
+                            <div className="d-flex justify-content-between align-items-baseline gap-2">
+                                <div className="min-w-0">
+                                    <span className="badge rounded-pill bg-light text-secondary me-2">{index + 1}</span>
+                                    <span className="fw-semibold" style={{ color: 'var(--w-ink)' }}>{buyer.name}</span>
+                                    <span className="d-block small text-muted ms-4">{buyer.groupName}</span>
+                                </div>
+                                <span className="tabular-nums fw-bold text-nowrap" style={{ color: 'var(--w-ink)' }}>
+                                    {buyer.totalQuantity.toLocaleString()} แพ็ค
+                                </span>
+                            </div>
+                            <div
+                                role="meter"
+                                aria-label={`${buyer.name}: ${buyer.totalQuantity} แพ็ค`}
+                                aria-valuemin={0}
+                                aria-valuemax={topBuyerMax}
+                                aria-valuenow={buyer.totalQuantity}
+                                className="mt-2 overflow-hidden rounded-pill"
+                                style={{ height: '8px', background: 'var(--w-surface-subtle)' }}
+                            >
+                                <div
+                                    className="h-100 rounded-pill"
+                                    style={{
+                                        width: `${(buyer.totalQuantity / topBuyerMax) * 100}%`,
+                                        background: index === 0 ? 'var(--w-brand)' : 'var(--w-accent)',
+                                    }}
+                                />
+                            </div>
+                        </li>
+                    ))}
+                </ol>
+            )}
+        </section>
+    );
+
+    const ordersPanel = (
+        <section className="app-panel overflow-hidden" aria-labelledby="round-orders-title">
+            <div className="p-3 p-md-4 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2" style={{ borderBottom: '1px solid var(--w-border)' }}>
+                <div>
+                    <h3 id="round-orders-title" className="h6 fw-bold mb-1" style={{ color: 'var(--w-ink)' }}>
+                        คำสั่งซื้อในรอบนี้
+                    </h3>
+                    <span className="small text-muted">{filteredOrders.length} จาก {summary.orderCount} รายการ</span>
+                </div>
+                <input
+                    type="search"
+                    className="app-input"
+                    style={{ width: '100%', maxWidth: '320px', fontSize: '0.84rem' }}
+                    placeholder="ค้นหาชื่อ กลุ่ม สินค้า หรือเลขออเดอร์"
+                    value={searchQuery}
+                    onChange={event => setSearchQuery(event.target.value)}
+                    aria-label="ค้นหาคำสั่งซื้อในรอบนี้"
+                />
+            </div>
+            {loading ? (
+                <div className="p-5 text-center small text-muted">
+                    <span className="spinner-border spinner-border-sm me-2"></span>กำลังโหลดรายการ...
+                </div>
+            ) : filteredOrders.length === 0 ? (
+                <div className="p-5 text-center small text-muted">
+                    {searchQuery ? 'ไม่พบรายการที่ตรงกับคำค้นหา' : 'ยังไม่มีคำสั่งซื้อในรอบนี้'}
+                </div>
+            ) : (
+                <div>
+                    {filteredOrders.map(order => {
+                        const status = statusConfig[order.status] || statusConfig.PENDING;
+                        const totalQuantity = order.items.reduce((quantity, item) => quantity + item.quantity, 0);
                         return (
-                            <div key={buyer.memberId}>
-                                <div className="d-flex justify-content-between align-items-baseline gap-2 mb-1">
-                                    <div className="min-w-0 d-flex align-items-baseline gap-2">
-                                        <span className="tabular-nums" style={{ fontSize: '0.74rem', color: 'var(--w-ink-muted)', fontWeight: 600 }}>
-                                            0{index + 1}
-                                        </span>
-                                        <span className="text-truncate fw-semibold" style={{ fontSize: '0.84rem', color: 'var(--w-ink)' }} title={buyer.name}>
-                                            {buyer.name}
-                                        </span>
+                            <article key={order.id} className="p-3 p-md-4" style={{ borderBottom: '1px solid var(--w-border)' }}>
+                                <div className="d-flex flex-column flex-sm-row justify-content-between align-items-sm-start gap-2">
+                                    <div className="min-w-0">
+                                        <div className="d-flex align-items-center flex-wrap gap-2">
+                                            <span className="fw-bold" style={{ color: 'var(--w-ink)' }}>{order.member.name}</span>
+                                            <span className="badge rounded-pill" style={{ background: status.background, color: status.color }}>
+                                                {status.label}
+                                            </span>
+                                            <span className="small text-muted">#{order.id}</span>
+                                        </div>
+                                        <div className="small text-muted mt-1">{order.member.groupName}</div>
+                                        <div className="d-flex flex-column gap-1 mt-2">
+                                            {order.items.map((item, index) => (
+                                                <div key={`${order.id}-${index}`} className="d-flex justify-content-between gap-3 small">
+                                                    <span style={{ color: 'var(--w-ink-secondary)' }}>{item.product.name}</span>
+                                                    <span className="tabular-nums fw-semibold text-nowrap" style={{ color: 'var(--w-ink)' }}>× {item.quantity}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                        <div className="small text-muted mt-2">
+                                            {new Date(order.createdAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}
+                                        </div>
                                     </div>
-                                    <span className="tabular-nums flex-shrink-0 fw-bold" style={{ fontSize: '0.82rem', color: 'var(--w-ink)' }}>
-                                        {buyer.totalQuantity.toLocaleString()} แพ็ค
+                                    <span className="badge rounded-pill bg-light text-secondary text-nowrap">
+                                        รวม {totalQuantity} แพ็ค
                                     </span>
                                 </div>
-                                <div style={{ height: '4px', borderRadius: '2px', background: 'rgba(15, 23, 42, 0.06)', overflow: 'hidden' }}>
-                                    <div style={{ width: `${pct}%`, height: '100%', background: index === 0 ? 'var(--w-brand)' : 'var(--w-accent)', borderRadius: '2px' }} />
-                                </div>
-                                <div className="d-flex justify-content-between mt-1" style={{ fontSize: '0.71rem', color: 'var(--w-ink-muted)' }}>
-                                    <span className="text-truncate">{buyer.groupName}</span>
-                                    <span className="tabular-nums">{buyer.orderCount} ครั้ง · ฿{buyer.totalAmount.toLocaleString()}</span>
-                                </div>
-                            </div>
+                            </article>
                         );
                     })}
                 </div>
@@ -318,18 +326,24 @@ export default function HomeDashboard({
         return (
             <div>
                 {mainSection}
-                <div className="mt-4">{topBuyersPanel}</div>
+                <div className="row g-4 mt-1 align-items-start">
+                    <div className="col-lg-8">{ordersPanel}</div>
+                    <aside className="col-lg-4">{topBuyersPanel}</aside>
+                </div>
             </div>
         );
     }
 
     return (
         <div className="row g-4 align-items-start">
-            <div className="col-lg-8">{mainSection}</div>
+            <div className="col-lg-8">
+                {mainSection}
+                <div className="mt-4">{ordersPanel}</div>
+            </div>
             <div className="col-lg-4">
                 {rightRailTop}
+                <div className="my-4">{topBuyersPanel}</div>
                 {rightRailMiddle}
-                {topBuyersPanel}
             </div>
         </div>
     );

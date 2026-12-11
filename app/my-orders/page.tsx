@@ -6,6 +6,12 @@ import { useRouter } from 'next/navigation';
 import { getGroups, getMemberOrders, getCurrentRound, cancelMemberOrder } from '../actions';
 import { getAuthenticatedMember, logoutMember } from '@/app/member-auth-actions';
 import { useToast } from '@/app/components/ToastProvider';
+import {
+    getFunctionalStorageItem,
+    hasFunctionalStorageConsent,
+    removeBrowserStorageItem,
+    setFunctionalStorageItem,
+} from '@/lib/browser-consent';
 import { ConfirmModal } from '@/app/components/ConfirmModal';
 import PickupPassModal from '@/app/components/PickupPassModal';
 import MemberPinDialog from '@/app/components/MemberPinDialog';
@@ -35,6 +41,8 @@ const STATUS_CONFIG: Record<string, { label: string; bg: string; color: string; 
     COMPLETED:   { label: 'รับของแล้ว',   bg: '#eff6ff', color: '#1d4ed8', icon: 'bi-check2-all' },
     CANCELLED:   { label: 'ยกเลิก',       bg: '#fee2e2', color: '#991b1b', icon: 'bi-x-circle' },
 };
+const MEMBER_SEARCH_MIN_LENGTH = 2;
+const MEMBER_SEARCH_RESULT_LIMIT = 10;
 
 export default function MyOrdersPage() {
     const router = useRouter();
@@ -59,8 +67,9 @@ export default function MyOrdersPage() {
                 setGroups(groupsData as Group[]);
                 setCurrentRound(round as Round | null);
                 setAuthenticatedMember(member);
-                const savedGroupId = localStorage.getItem('water_selectedGroupId');
-                const savedMemberId = localStorage.getItem('water_selectedMemberId');
+                const canUseFunctionalStorage = hasFunctionalStorageConsent();
+                const savedGroupId = canUseFunctionalStorage ? getFunctionalStorageItem('water_selectedGroupId') : null;
+                const savedMemberId = canUseFunctionalStorage ? getFunctionalStorageItem('water_selectedMemberId') : null;
                 if (savedGroupId) setSelectedGroupId(Number(savedGroupId));
                 if (savedMemberId) setSelectedMemberId(Number(savedMemberId));
             })
@@ -68,8 +77,9 @@ export default function MyOrdersPage() {
     }, []);
 
     useEffect(() => {
-        if (selectedGroupId) localStorage.setItem('water_selectedGroupId', String(selectedGroupId));
-        if (selectedMemberId) localStorage.setItem('water_selectedMemberId', String(selectedMemberId));
+        if (!hasFunctionalStorageConsent()) return;
+        if (selectedGroupId) setFunctionalStorageItem('water_selectedGroupId', String(selectedGroupId));
+        if (selectedMemberId) setFunctionalStorageItem('water_selectedMemberId', String(selectedMemberId));
     }, [selectedGroupId, selectedMemberId]);
 
     const allMembers = useMemo(
@@ -77,14 +87,17 @@ export default function MyOrdersPage() {
         [groups]
     );
 
-    const visibleMembers = useMemo(() => {
+    const memberSearchResults = useMemo(() => {
         const q = memberSearch.trim().toLowerCase();
-        return allMembers.filter(m => {
+        const matching = q.length < MEMBER_SEARCH_MIN_LENGTH ? [] : allMembers.filter(m => {
             if (selectedGroupId && m.groupId !== Number(selectedGroupId)) return false;
-            if (q) return m.name.toLowerCase().includes(q) || m.groupName.toLowerCase().includes(q);
-            return true;
+            return m.name.toLowerCase().includes(q) || m.groupName.toLowerCase().includes(q);
         });
-    }, [allMembers, selectedGroupId, memberSearch]);
+        const options = matching.slice(0, MEMBER_SEARCH_RESULT_LIMIT);
+        const selected = allMembers.find(m => m.id === Number(selectedMemberId));
+        if (selected && !options.some(m => m.id === selected.id)) options.unshift(selected);
+        return { matching, options };
+    }, [allMembers, selectedGroupId, memberSearch, selectedMemberId]);
 
     const selectedMember = useMemo(
         () => allMembers.find(m => m.id === Number(selectedMemberId)),
@@ -98,6 +111,10 @@ export default function MyOrdersPage() {
         try {
             const data = await getMemberOrders(roundId);
             setOrders(data as Order[]);
+        } catch {
+            setOrders([]);
+            setAuthenticatedMember(null);
+            setShowPinDialog(true);
         } finally {
             setIsLoading(false);
         }
@@ -110,6 +127,31 @@ export default function MyOrdersPage() {
             setOrders([]);
         }
     }, [selectedMemberId, showAllRounds, currentRound, authenticatedMember]);
+
+    useEffect(() => {
+        if (!selectedMemberId || authenticatedMember?.id !== Number(selectedMemberId)) return;
+
+        const refreshVisibleOrders = async () => {
+            if (document.visibilityState !== 'visible') return;
+            try {
+                const roundId = !showAllRounds && currentRound ? currentRound.id : undefined;
+                const data = await getMemberOrders(roundId);
+                setOrders(data as Order[]);
+            } catch (error) {
+                setOrders([]);
+                setAuthenticatedMember(null);
+                setShowPinDialog(true);
+                console.error('[my-orders] Failed to refresh order statuses:', error);
+            }
+        };
+
+        const interval = window.setInterval(refreshVisibleOrders, 60_000);
+        document.addEventListener('visibilitychange', refreshVisibleOrders);
+        return () => {
+            window.clearInterval(interval);
+            document.removeEventListener('visibilitychange', refreshVisibleOrders);
+        };
+    }, [selectedMemberId, authenticatedMember?.id, showAllRounds, currentRound?.id]);
 
     useEffect(() => {
         if (memberAuthLoaded && selectedMemberId && authenticatedMember?.id !== Number(selectedMemberId)) {
@@ -128,17 +170,20 @@ export default function MyOrdersPage() {
             if (pId) newCart[pId] = (newCart[pId] || 0) + it.quantity;
         });
 
-        sessionStorage.setItem(
-            'water_order_draft_v1',
-            JSON.stringify({
-                step: 1,
-                selectedGroupId: Number(selectedGroupId),
-                selectedMemberId: Number(selectedMemberId),
-                cart: newCart,
-                uploadedSlips: [],
-                savedAt: Date.now(),
-            })
-        );
+        if (hasFunctionalStorageConsent()) {
+            setFunctionalStorageItem(
+                'water_order_draft_v1',
+                JSON.stringify({
+                    step: 1,
+                    selectedGroupId: Number(selectedGroupId),
+                    selectedMemberId: Number(selectedMemberId),
+                    cart: newCart,
+                    uploadedSlips: [],
+                    savedAt: Date.now(),
+                }),
+                'session',
+            );
+        }
         router.push('/order');
     };
 
@@ -181,8 +226,8 @@ export default function MyOrdersPage() {
                                 setAuthenticatedMember(null);
                                 setSelectedMemberId('');
                                 setSelectedGroupId('');
-                                localStorage.removeItem('water_selectedMemberId');
-                                localStorage.removeItem('water_selectedGroupId');
+                                removeBrowserStorageItem('water_selectedMemberId');
+                                removeBrowserStorageItem('water_selectedGroupId');
                             }}
                         >
                             ออกและล้างการเลือก
@@ -210,7 +255,7 @@ export default function MyOrdersPage() {
                     </div>
                     <div className="col-md-7">
                         <label htmlFor="myOrdersMember" className="form-label small text-muted fw-semibold mb-1">ค้นหาหรือเลือกชื่อ</label>
-                        <div className="d-flex gap-2">
+                        <div className="d-flex flex-column flex-sm-row gap-2">
                             <input
                                 type="search"
                                 className="form-control form-control-sm"
@@ -218,11 +263,13 @@ export default function MyOrdersPage() {
                                 value={memberSearch}
                                 onChange={(e) => setMemberSearch(e.target.value)}
                                 aria-label="ค้นหาชื่อสมาชิก"
+                                aria-describedby="myOrdersMemberHelp"
                             />
                             <select
                                 id="myOrdersMember"
                                 className="form-select form-select-sm"
                                 value={selectedMemberId}
+                                disabled={memberSearch.trim().length < MEMBER_SEARCH_MIN_LENGTH}
                                 onChange={(e) => {
                                     const mId = e.target.value ? Number(e.target.value) : '';
                                     setSelectedMemberId(mId);
@@ -231,10 +278,19 @@ export default function MyOrdersPage() {
                                 }}
                             >
                                 <option value="">— เลือกชื่อ —</option>
-                                {visibleMembers.map(m => (
+                                {memberSearchResults.options.map(m => (
                                     <option key={m.id} value={m.id}>{m.name}</option>
                                 ))}
                             </select>
+                        </div>
+                        <div id="myOrdersMemberHelp" className="form-text">
+                            {memberSearch.trim().length < MEMBER_SEARCH_MIN_LENGTH
+                                ? 'พิมพ์อย่างน้อย 2 ตัวอักษรเพื่อค้นหา'
+                                : memberSearchResults.matching.length === 0
+                                    ? 'ไม่พบรายชื่อที่ตรงกับคำค้นหา'
+                                    : memberSearchResults.matching.length > MEMBER_SEARCH_RESULT_LIMIT
+                                        ? `พบ ${memberSearchResults.matching.length} รายชื่อ — พิมพ์เพิ่มเพื่อกรองให้แคบลง`
+                                        : `พบ ${memberSearchResults.matching.length} รายชื่อ`}
                         </div>
                     </div>
                 </div>
@@ -270,9 +326,9 @@ export default function MyOrdersPage() {
                 authenticatedMember?.id !== Number(selectedMemberId) ? (
                     <div className="text-center py-5">
                         <i className="bi bi-lock fs-1 text-muted d-block mb-2"></i>
-                        <div className="small text-muted mb-3">ยืนยัน PIN เพื่อดูประวัติของ {selectedMember?.name || 'สมาชิก'}</div>
+                        <div className="small text-muted mb-3">ยืนยันตัวตน เพื่อดูประวัติของ {selectedMember?.name || 'สมาชิก'}</div>
                         <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowPinDialog(true)}>
-                            ยืนยันด้วย PIN
+                            ยืนยันตัวตน
                         </button>
                     </div>
                 ) : isLoading ? (

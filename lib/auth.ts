@@ -1,3 +1,4 @@
+import { getMemberPinSettings } from '@/lib/member-pin-settings';
 import 'server-only';
 
 import { cookies, headers } from 'next/headers';
@@ -89,10 +90,12 @@ export async function createMemberSessionCookie(member: {
     name: string;
     groupId: number;
     pinChangedAt: Date;
+    withoutPin?: boolean;
 }) {
     const pinChangedAt = member.pinChangedAt.getTime();
     const token = await new SignJWT({
         type: 'member',
+        withoutPin: member.withoutPin === true,
         id: member.id,
         pinChangedAt,
     })
@@ -139,14 +142,16 @@ export async function getMemberSession(): Promise<MemberSession | null> {
                 pinMustChange: true,
             },
         });
-        const claims = { type: payload.type, id: payload.id, pinChangedAt: payload.pinChangedAt };
-        if (!member || !member.pinChangedAt || !isCurrentMemberSession(claims, member)) return null;
+        const claims = { type: payload.type, id: payload.id, pinChangedAt: payload.pinChangedAt, withoutPin: payload.withoutPin };
+        if (!member) return null;
+        const pinEnabled = payload.withoutPin === true ? (await getMemberPinSettings()).enabled : true;
+        if (!isCurrentMemberSession(claims, member, pinEnabled)) return null;
 
         return {
             id: member.id,
             name: member.name,
             groupId: member.groupId,
-            pinChangedAt: member.pinChangedAt.getTime(),
+            pinChangedAt: member.pinChangedAt?.getTime() ?? 0,
         };
     } catch {
         return null;

@@ -25,6 +25,7 @@ model Member {
   pinSetupCodeHash    String?
   pinSetupExpiresAt   DateTime?
   pinMustChange       Boolean   @default(false)
+  cookieConsents      CookieConsent[]
 }
 
 model Product {
@@ -111,6 +112,7 @@ model Admin {
   notifications           Notification[]
   savedFilters            SavedFilter[]
   statusHistoryChanges    OrderStatusHistory[]
+  policyVersions          PolicyVersion[]
   createdAt               DateTime @default(now())
   updatedAt               DateTime @updatedAt
 }
@@ -127,6 +129,39 @@ model SiteSetting {
   key       String   @id
   value     String
   updatedAt DateTime @updatedAt
+}
+
+model PolicyVersion {
+  id                 Int             @id @default(autoincrement())
+  kind               String
+  version            Int
+  title              String
+  content            String
+  isCurrent          Boolean         @default(false)
+  requiresReconsent  Boolean         @default(false)
+  publishedAt        DateTime        @default(now())
+  publishedById      Int?
+  publishedBy        Admin?          @relation(fields: [publishedById], references: [id], onDelete: SetNull)
+  cookieConsents     CookieConsent[]
+
+  @@unique([kind, version])
+  @@index([kind, isCurrent])
+}
+
+model CookieConsent {
+  id               Int           @id @default(autoincrement())
+  consentId        String
+  memberId         Int?
+  member           Member?       @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  policyVersionId  Int
+  policyVersion    PolicyVersion @relation(fields: [policyVersionId], references: [id])
+  decision         String
+  functional       Boolean       @default(false)
+  createdAt        DateTime      @default(now())
+
+  @@index([consentId, createdAt])
+  @@index([memberId, createdAt])
+  @@index([policyVersionId, createdAt])
 }
 
 // Phase 4: Notification system

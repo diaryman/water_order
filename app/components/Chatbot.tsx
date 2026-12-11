@@ -1,6 +1,8 @@
 'use client'
 
 import { useState, useRef, useEffect } from 'react'
+import { usePathname } from 'next/navigation'
+import Image from 'next/image'
 import { askNongNam, chatbotUploadSlipAndCreateOrder, getChatbotData, chatbotVerifySlip } from '@/app/chatbot-actions'
 import { uploadFile } from '@/app/admin/actions'
 import { getAuthenticatedMember } from '@/app/member-auth-actions'
@@ -34,6 +36,8 @@ type OrderStep = 'idle' | 'select_group' | 'select_member' | 'select_products' |
 mermaid.initialize({ startOnLoad: false, theme: 'default' })
 
 export default function Chatbot() {
+    const pathname = usePathname()
+    const isOrderPage = pathname === '/order' || pathname.startsWith('/order/')
     const [isOpen, setIsOpen] = useState(false)
     const [messages, setMessages] = useState<ChatMessage[]>([
         {
@@ -44,7 +48,6 @@ export default function Chatbot() {
     ])
     const [input, setInput] = useState('')
     const [isLoading, setIsLoading] = useState(false)
-    const [isHovered, setIsHovered] = useState(false)
     const [showQr, setShowQr] = useState<string | null>(null)
 
     // Order wizard state
@@ -149,7 +152,7 @@ export default function Chatbot() {
         if (totalItems === 0) return
         if (!selectedMember || authenticatedMember?.id !== selectedMember.id) {
             setShowMemberPin(true)
-            addBotMessage('กรุณายืนยัน PIN ของสมาชิกก่อนดำเนินการสั่งซื้อค่ะ')
+            addBotMessage('กรุณายืนยันตัวตน ของสมาชิกก่อนดำเนินการสั่งซื้อค่ะ')
             return
         }
 
@@ -467,8 +470,8 @@ export default function Chatbot() {
                     )}
                     {m.type === 'slip_preview' && m.imageUrl && (
                         <div style={{ marginBottom: '6px', textAlign: 'center' }}>
-                            <img src={m.imageUrl} alt="สลิป" style={{
-                                maxWidth: '140px', maxHeight: '180px', objectFit: 'contain',
+                            <Image src={m.imageUrl} alt="สลิป" width={140} height={180} unoptimized style={{
+                                width: '140px', height: '180px', objectFit: 'contain',
                                 borderRadius: '8px', border: '2px solid rgba(255,255,255,0.5)',
                             }} />
                         </div>
@@ -492,7 +495,7 @@ export default function Chatbot() {
                     {m.type === 'order_pending' && m.qrCodeUrl && (
                         <div style={{ marginTop: '10px', textAlign: 'center' }}>
                             <div className="p-2 bg-light rounded-3 shadow-sm d-inline-block">
-                                <img src={m.qrCodeUrl} alt="QR Code" style={{
+                                <Image src={m.qrCodeUrl} alt="QR Code" width={150} height={150} unoptimized style={{
                                     width: '150px', height: '150px', objectFit: 'contain',
                                     borderRadius: '8px', cursor: 'pointer',
                                 }} onClick={() => setShowQr(m.qrCodeUrl!)} />
@@ -681,10 +684,12 @@ export default function Chatbot() {
 
             <input ref={fileInputRef} type="file" accept="image/jpeg,image/png" style={{ display: 'none' }} onChange={handleSlipUpload} />
 
-            <div className="position-fixed bottom-0 end-0 p-3 chatbot-shell" style={{ zIndex: 1050 }}>
+            <div
+                className={`chatbot-shell ${isOrderPage ? 'chatbot-shell-order' : ''}`}
+                style={{ zIndex: 1060 }}
+            >
                 {isOpen && (
-                    <div className="card shadow mb-3 overflow-hidden"
-                        style={{ width: '370px', maxWidth: 'calc(100vw - 24px)', height: '560px', borderRadius: '14px', border: '1px solid rgba(15,23,42,0.12)', display: 'flex', flexDirection: 'column' }}>
+                    <div className="chatbot-panel card shadow mb-2 overflow-hidden">
                         <div className="card-header text-white d-flex justify-content-between align-items-center py-3 border-0"
                             style={{ background: '#0f172a', flexShrink: 0 }}>
                             <div className="d-flex align-items-center gap-2">
@@ -696,7 +701,15 @@ export default function Chatbot() {
                                     <div style={{ fontSize: '0.7rem', opacity: 0.7 }}>สอบถามยอด สั่งซื้อ หรือส่งสลิป</div>
                                 </div>
                             </div>
-                            <button className="btn-close btn-close-white btn-sm" onClick={() => setIsOpen(false)} aria-label="ปิดผู้ช่วยสั่งน้ำ"></button>
+                            <button
+                                type="button"
+                                className="chatbot-minimize-btn"
+                                onClick={() => setIsOpen(false)}
+                                aria-label="ย่อหน้าต่างผู้ช่วยสั่งน้ำ"
+                                title="ย่อหน้าต่าง"
+                            >
+                                <i className="bi bi-dash-lg" aria-hidden="true"></i>
+                            </button>
                         </div>
 
                         {renderProgressBar()}
@@ -731,31 +744,31 @@ export default function Chatbot() {
                         )}
                     </div>
                 )}
-                <button
-                    className="d-inline-flex align-items-center gap-2 shadow-sm"
-                    style={{
-                        background: '#0f172a',
-                        color: '#ffffff',
-                        border: '1px solid rgba(255,255,255,0.14)',
-                        borderRadius: '999px',
-                        padding: isOpen ? '0.65rem' : '0.62rem 1rem',
-                        fontSize: '0.84rem',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                    }}
-                    aria-label={isOpen ? 'ปิดผู้ช่วยสั่งน้ำ' : 'เปิดผู้ช่วยสั่งน้ำ'}
-                    aria-expanded={isOpen}
-                    onMouseEnter={() => setIsHovered(true)} onMouseLeave={() => setIsHovered(false)}
-                    onClick={() => setIsOpen(!isOpen)}>
-                    <i className={`bi bi-${isOpen ? 'x-lg' : 'chat-left-text'}`}></i>
-                    {!isOpen && <span>ผู้ช่วย</span>}
-                </button>
+                {!isOpen && (
+                    <button
+                        type="button"
+                        className="chatbot-launcher"
+                        aria-label="เปิดผู้ช่วยสั่งน้ำ"
+                        aria-expanded={false}
+                        onClick={() => setIsOpen(true)}
+                    >
+                        <i className="bi bi-chat-left-text" aria-hidden="true"></i>
+                        {!isOrderPage && <span>ผู้ช่วย</span>}
+                    </button>
+                )}
             </div>
 
             {showQr && (
                 <div className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center bg-dark bg-opacity-75"
                     style={{ zIndex: 2000 }} onClick={() => setShowQr(null)}>
-                    <img src={showQr} alt="QR Big" style={{ maxWidth: '90%', maxHeight: '90%', borderRadius: '1rem' }} />
+                    <Image
+                        src={showQr}
+                        alt="QR Code ขยาย"
+                        width={600}
+                        height={600}
+                        unoptimized
+                        style={{ width: 'min(90vw, 600px)', height: 'min(90vw, 600px)', maxHeight: '90vh', objectFit: 'contain', borderRadius: '1rem' }}
+                    />
                 </div>
             )}
             {showMemberPin && selectedMember && (

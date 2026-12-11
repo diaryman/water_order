@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { getFunctionalStorageItem, hasFunctionalStorageConsent, setFunctionalStorageItem } from '@/lib/browser-consent';
 
 interface NotificationPreferences {
   enableSound: boolean;
@@ -38,8 +39,8 @@ export default function NotificationPreferences({ adminId }: NotificationPrefere
 
   // Load preferences from localStorage
   useEffect(() => {
-    if (!adminId) return;
-    const saved = localStorage.getItem(`notif_prefs_${adminId}`);
+    if (!adminId || !hasFunctionalStorageConsent()) return;
+    const saved = getFunctionalStorageItem(`notif_prefs_${adminId}`);
     if (saved) {
       try {
         setPreferences(JSON.parse(saved));
@@ -51,7 +52,12 @@ export default function NotificationPreferences({ adminId }: NotificationPrefere
 
   const handleSave = () => {
     if (!adminId) return;
-    localStorage.setItem(`notif_prefs_${adminId}`, JSON.stringify(preferences));
+    if (!hasFunctionalStorageConsent()) {
+      window.dispatchEvent(new Event('water-open-cookie-settings'));
+      alert('โปรดอนุญาตพื้นที่จัดเก็บเพื่อความสะดวกในตั้งค่าคุกกี้ก่อนบันทึก');
+      return;
+    }
+    setFunctionalStorageItem(`notif_prefs_${adminId}`, JSON.stringify(preferences));
     setHasChanged(false);
     alert('✅ บันทึกการตั้งค่าการแจ้งเตือนแล้ว');
   };
