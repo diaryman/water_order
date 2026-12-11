@@ -21,6 +21,6 @@ sudo chmod -R u+rwX,g+rwX prisma public/uploads
 docker compose up -d --build app
 ```
 
-คำสั่ง migration และ seed ต้องรันจากเครื่อง host ที่ติดตั้ง Node.js 20 และ dependencies แล้ว ตัว production image ไม่ได้รวม Prisma CLI หรือ `tsx`
+คำสั่ง migration และ seed ต้องรันจากเครื่อง host ที่ติดตั้ง Node.js 22.12 ขึ้นไปและ dependencies แล้ว ตัว production image ไม่ได้รวม Prisma CLI หรือ `tsx`
 
 บัญชี seed เริ่มต้นคือ `admin` โดยใช้รหัสผ่านที่กำหนดในสคริปต์; เปลี่ยนรหัสผ่านทันที และอย่ารัน seed ซ้ำโดยไม่ตั้งใจ เพราะสคริปต์จะตั้งรหัสผ่านกลับเป็นค่าในสคริปต์

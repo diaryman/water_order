@@ -4,7 +4,7 @@
 
 ## เริ่มต้นใช้งาน
 
-ต้องใช้ Node.js 20 ขึ้นไปและ npm:
+ต้องใช้ Node.js 22.12 ขึ้นไปและ npm:
 
 ```bash
 npm ci --include=dev

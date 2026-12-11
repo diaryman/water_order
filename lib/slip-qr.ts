@@ -1,6 +1,6 @@
 import 'server-only';
 
-import sharp from 'sharp';
+import sharp, { type Sharp } from 'sharp';
 import jsQR from 'jsqr';
 import { createHash } from 'crypto';
 
@@ -82,7 +82,7 @@ export function parseBotSlipQrPayload(rawPayload: string): SlipQrInfo {
     };
 }
 
-async function tryDecodeBuffer(pipeline: sharp.Sharp): Promise<string | null> {
+async function tryDecodeBuffer(pipeline: Sharp): Promise<string | null> {
     try {
         const { data, info } = await pipeline
             .ensureAlpha()

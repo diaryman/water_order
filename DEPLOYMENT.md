@@ -5,12 +5,14 @@
 ## 1. สิ่งที่ต้องเตรียม
 
 - Git
-- Node.js 20 ขึ้นไปและ npm สำหรับเตรียมฐานข้อมูล, migrations และ seed
+- Node.js 22.12 ขึ้นไปและ npm สำหรับเตรียมฐานข้อมูล, migrations และ seed
 - Docker Engine และ Docker Compose plugin สำหรับ deploy แบบ container
 - พื้นที่จัดเก็บถาวรและสิทธิ์เขียนสำหรับ `prisma/` และ `public/uploads/`
 - เปิดพอร์ต TCP 3000 เฉพาะเครือข่ายที่ต้องการใช้งาน
 
 ระบบหลักใช้ SQLite และไม่ต้องมี database server แยก การวิเคราะห์สลิปและฟังก์ชัน chatbot ที่ใช้ AI เป็นตัวเลือก ไม่จำเป็นต่อการติดตั้งเว็บ
+
+Docker build ใช้ dependencies ตาม `package-lock.json` และการตั้งค่า npm ใน `.npmrc`; ไม่ส่ง `.env`, ฐานข้อมูล, backup หรือไฟล์ uploads ในเครื่องเข้า build context ต้องเตรียมฐานข้อมูลและโฟลเดอร์ persistent บน host ตามขั้นตอนด้านล่าง
 
 ## 2. ติดตั้งใหม่ด้วย Docker
 

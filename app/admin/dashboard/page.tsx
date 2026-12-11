@@ -82,7 +82,7 @@ const DashboardContent = () => {
             const allRoundOrders = await loadAllAdminOrders(Number(selectedRound));
             const roundObj = rounds.find(r => r.id === Number(selectedRound));
             const name = roundObj ? `orders_${roundObj.roundName}` : 'orders_all_rounds';
-            exportOrdersToExcel(allRoundOrders, name);
+            await exportOrdersToExcel(allRoundOrders, name);
             success(`ส่งออกข้อมูล ${allRoundOrders.length} รายการ (3 ชีต) สำเร็จ`);
         } catch {
             error('ไม่สามารถส่งออกไฟล์ Excel ได้');

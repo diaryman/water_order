@@ -165,7 +165,7 @@ function AdminOrdersContent() {
         try {
             const fullOrders = await loadAllAdminOrders(Number(selectedRound));
             const roundObj = rounds.find(r => r.id === Number(selectedRound));
-            exportOrdersToExcel(fullOrders, roundObj ? `orders_${roundObj.roundName}` : 'orders_all');
+            await exportOrdersToExcel(fullOrders, roundObj ? `orders_${roundObj.roundName}` : 'orders_all');
             success(`ส่งออก Excel (${fullOrders.length} รายการ) สำเร็จ`);
         } catch {
             error('ไม่สามารถส่งออกไฟล์ได้');

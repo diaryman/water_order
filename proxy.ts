@@ -10,7 +10,7 @@ function getJwtSecret() {
     return new TextEncoder().encode(secret || 'water2-local-development-secret');
 }
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
     const jwtSecret = getJwtSecret();
 
     // Check if accessing admin routes

@@ -1,21 +1,24 @@
 
 # 1. Install dependencies only when needed
-FROM node:20-slim AS deps
+FROM node:22-slim AS deps
 # Check https://github.com/nodejs/docker-node/tree/b4117f9333da4138b03a546ec926ef50a31506c3#nodealpine to understand why libc6-compat might be needed.
 RUN apt-get update && apt-get install -y openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
 # Install dependencies based on the preferred package manager
-COPY package.json package-lock.json* ./
-RUN npm install
+COPY package.json package-lock.json .npmrc ./
+RUN npm ci
 
 
 # 2. Rebuild the source code only when needed
-FROM node:20-slim AS builder
+FROM node:22-slim AS builder
 WORKDIR /app
 RUN apt-get update && apt-get install -y openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+
+# Prisma generation and the Next.js build do not connect to the runtime database.
+ENV DATABASE_URL="file:/tmp/water-ordering-build.db"
 
 # Generate Prisma Client
 RUN npx prisma generate
@@ -24,7 +27,7 @@ RUN npx prisma generate
 RUN npm run build
 
 # 3. Production image, copy all the files and run next
-FROM node:20-slim AS runner
+FROM node:22-slim AS runner
 WORKDIR /app
 RUN apt-get update && apt-get install -y openssl ca-certificates sqlite3 && rm -rf /var/lib/apt/lists/*
 

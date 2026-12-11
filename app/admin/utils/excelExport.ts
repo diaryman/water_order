@@ -1,4 +1,4 @@
-import * as XLSX from 'xlsx';
+import { strToU8, zipSync } from 'fflate';
 
 interface ExportOrder {
   id: number;
@@ -21,40 +21,73 @@ interface ExportOrder {
   slips?: { url: string; bank?: string | null; amount?: number | null }[];
 }
 
-export function exportOrdersToExcel(orders: ExportOrder[], filename: string = 'orders_export') {
+type CellValue = string | number;
+
+interface WorksheetData {
+  name: string;
+  headers: string[];
+  widths: number[];
+  rows: CellValue[][];
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function columnName(column: number): string {
+  let name = '';
+  while (column > 0) {
+    const remainder = (column - 1) % 26;
+    name = String.fromCharCode(65 + remainder) + name;
+    column = Math.floor((column - 1) / 26);
+  }
+  return name;
+}
+
+function worksheetXml(sheet: WorksheetData): string {
+  const rows = [sheet.headers, ...sheet.rows];
+  const lastCell = `${columnName(sheet.headers.length)}${rows.length}`;
+  const columns = sheet.widths.map((width, index) =>
+    `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`
+  ).join('');
+  const sheetRows = rows.map((row, rowIndex) => {
+    const rowNumber = rowIndex + 1;
+    const cells = row.map((value, columnIndex) => {
+      const reference = `${columnName(columnIndex + 1)}${rowNumber}`;
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        return `<c r="${reference}"><v>${value}</v></c>`;
+      }
+      return `<c r="${reference}" t="inlineStr"><is><t xml:space="preserve">${escapeXml(String(value))}</t></is></c>`;
+    }).join('');
+    return `<row r="${rowNumber}">${cells}</row>`;
+  }).join('');
+
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:${lastCell}"/><sheetViews><sheetView workbookViewId="0"/></sheetViews><cols>${columns}</cols><sheetData>${sheetRows}</sheetData></worksheet>`;
+}
+
+export function createOrdersXlsx(orders: ExportOrder[]): Uint8Array {
   const activeOrders = orders.filter(o => o.status !== 'CANCELLED');
 
-  // Sheet 1: รายละเอียดออเดอร์ทั้งหมด
-  const orderRows = orders.map((order) => ({
-    'เลขที่': order.id,
-    'รอบ': order.round?.roundName || '-',
-    'ผู้สั่งซื้อ': order.member?.name || '-',
-    'กลุ่มงาน': order.member?.group?.name || '-',
-    'รายการสินค้า': order.items?.map(i => `${i.product.name} x${i.quantity}`).join(', ') || '-',
-    'จำนวนแพ็ครวม': order.items?.reduce((s, i) => s + i.quantity, 0) ?? 0,
-    'ยอดรวม (บาท)': order.total,
-    'สถานะ': getStatusDisplay(order.status),
-    'แนบสลิป': order.slipUrl || (order.slips && order.slips.length > 0) ? 'มี' : 'ไม่มี',
-    'วันที่': new Date(order.createdAt).toLocaleDateString('th-TH'),
-    'เวลา': new Date(order.createdAt).toLocaleTimeString('th-TH'),
-  }));
+  const orderRows = orders.map((order) => [
+    order.id,
+    order.round?.roundName || '-',
+    order.member?.name || '-',
+    order.member?.group?.name || '-',
+    order.items?.map(i => `${i.product.name} x${i.quantity}`).join(', ') || '-',
+    order.items?.reduce((sum, item) => sum + item.quantity, 0) ?? 0,
+    order.total,
+    getStatusDisplay(order.status),
+    order.slipUrl || (order.slips && order.slips.length > 0) ? 'มี' : 'ไม่มี',
+    new Date(order.createdAt).toLocaleDateString('th-TH'),
+    new Date(order.createdAt).toLocaleTimeString('th-TH'),
+  ]);
 
-  const wsOrders = XLSX.utils.json_to_sheet(orderRows);
-  wsOrders['!cols'] = [
-    { wch: 8 },
-    { wch: 18 },
-    { wch: 24 },
-    { wch: 24 },
-    { wch: 32 },
-    { wch: 14 },
-    { wch: 14 },
-    { wch: 14 },
-    { wch: 10 },
-    { wch: 14 },
-    { wch: 12 },
-  ];
-
-  // Sheet 2: สรุปยอดสินค้าสำหรับสั่งโรงน้ำ (ไม่รวมที่ยกเลิก)
   const productMap = new Map<string, { name: string; quantity: number; amount: number }>();
   activeOrders.forEach(order => {
     order.items?.forEach(item => {
@@ -66,17 +99,6 @@ export function exportOrdersToExcel(orders: ExportOrder[], filename: string = 'o
     });
   });
 
-  const productRows = Array.from(productMap.values()).map(p => ({
-    'สินค้า': p.name,
-    'จำนวนรวม (แพ็ค)': p.quantity,
-    'ยอดเงินรวม (บาท)': p.amount,
-  }));
-  const wsProducts = XLSX.utils.json_to_sheet(
-    productRows.length > 0 ? productRows : [{ 'สินค้า': 'ไม่มีข้อมูล', 'จำนวนรวม (แพ็ค)': 0, 'ยอดเงินรวม (บาท)': 0 }]
-  );
-  wsProducts['!cols'] = [{ wch: 28 }, { wch: 18 }, { wch: 18 }];
-
-  // Sheet 3: สรุปแยกตามกลุ่มงาน (ไม่รวมที่ยกเลิก)
   const groupMap = new Map<string, { group: string; orders: number; packs: number; amount: number }>();
   activeOrders.forEach(order => {
     const gName = order.member?.group?.name || 'ไม่ระบุกลุ่ม';
@@ -87,24 +109,65 @@ export function exportOrdersToExcel(orders: ExportOrder[], filename: string = 'o
     groupMap.set(gName, cur);
   });
 
-  const groupRows = Array.from(groupMap.values()).map(g => ({
-    'กลุ่มงาน': g.group,
-    'จำนวนออเดอร์': g.orders,
-    'จำนวนแพ็ครวม': g.packs,
-    'ยอดเงินรวม (บาท)': g.amount,
-  }));
-  const wsGroups = XLSX.utils.json_to_sheet(
-    groupRows.length > 0 ? groupRows : [{ 'กลุ่มงาน': 'ไม่มีข้อมูล', 'จำนวนออเดอร์': 0, 'จำนวนแพ็ครวม': 0, 'ยอดเงินรวม (บาท)': 0 }]
-  );
-  wsGroups['!cols'] = [{ wch: 28 }, { wch: 15 }, { wch: 15 }, { wch: 18 }];
+  const sheets: WorksheetData[] = [
+    {
+      name: 'รายการคำสั่งซื้อ',
+      headers: ['เลขที่', 'รอบ', 'ผู้สั่งซื้อ', 'กลุ่มงาน', 'รายการสินค้า', 'จำนวนแพ็ครวม', 'ยอดรวม (บาท)', 'สถานะ', 'แนบสลิป', 'วันที่', 'เวลา'],
+      widths: [8, 18, 24, 24, 32, 14, 14, 14, 10, 14, 12],
+      rows: orderRows,
+    },
+    {
+      name: 'สรุปยอดสินค้า',
+      headers: ['สินค้า', 'จำนวนรวม (แพ็ค)', 'ยอดเงินรวม (บาท)'],
+      widths: [28, 18, 18],
+      rows: productMap.size > 0
+        ? Array.from(productMap.values(), product => [product.name, product.quantity, product.amount])
+        : [['ไม่มีข้อมูล', 0, 0]],
+    },
+    {
+      name: 'สรุปตามกลุ่มงาน',
+      headers: ['กลุ่มงาน', 'จำนวนออเดอร์', 'จำนวนแพ็ครวม', 'ยอดเงินรวม (บาท)'],
+      widths: [28, 15, 15, 18],
+      rows: groupMap.size > 0
+        ? Array.from(groupMap.values(), group => [group.group, group.orders, group.packs, group.amount])
+        : [['ไม่มีข้อมูล', 0, 0, 0]],
+    },
+  ];
 
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, wsOrders, 'รายการคำสั่งซื้อ');
-  XLSX.utils.book_append_sheet(workbook, wsProducts, 'สรุปยอดสินค้า');
-  XLSX.utils.book_append_sheet(workbook, wsGroups, 'สรุปตามกลุ่มงาน');
+  const sheetOverrides = sheets.map((_, index) =>
+    `<Override PartName="/xl/worksheets/sheet${index + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+  ).join('');
+  const workbookRelationships = sheets.map((_, index) =>
+    `<Relationship Id="rId${index + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${index + 1}.xml"/>`
+  ).join('');
+  const workbookSheets = sheets.map((sheet, index) =>
+    `<sheet name="${escapeXml(sheet.name)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`
+  ).join('');
+  const files: Record<string, Uint8Array> = {
+    '[Content_Types].xml': strToU8(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheetOverrides}</Types>`),
+    '_rels/.rels': strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'),
+    'xl/workbook.xml': strToU8(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${workbookSheets}</sheets></workbook>`),
+    'xl/_rels/workbook.xml.rels': strToU8(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${workbookRelationships}</Relationships>`),
+  };
+  sheets.forEach((sheet, index) => {
+    files[`xl/worksheets/sheet${index + 1}.xml`] = strToU8(worksheetXml(sheet));
+  });
+  return zipSync(files);
+}
 
+export function exportOrdersToExcel(orders: ExportOrder[], filename: string = 'orders_export') {
   const timestamp = new Date().toISOString().split('T')[0];
-  XLSX.writeFile(workbook, `${filename}_${timestamp}.xlsx`);
+  const blob = new Blob([createOrdersXlsx(orders) as BlobPart], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${filename}_${timestamp}.xlsx`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function getStatusDisplay(status: string): string {

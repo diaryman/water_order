@@ -1,150 +1,81 @@
-#!/bin/bash
-# ============================================================
-# deploy_safe.sh — Deploy พร้อม backup + Auto-Rollback
-# รัน: bash /Users/teepakorn_s/Water2/deploy_safe.sh
-# ============================================================
+#!/usr/bin/env bash
+# Deploy Water2 while retaining a verified database snapshot and the previous image.
+set -euo pipefail
 
-SERVER_HOST="10.10.10.75"
-SERVER_USER="ckan"
-APP_PATH="/home/ckan/wateroder/water_order"
-LOCAL_PATH="/Users/teepakorn_s/Water2"
-BACKUP_TAG=$(date +%Y%m%d_%H%M%S)
+SERVER=ckan@10.10.10.75
+APP=/home/ckan/wateroder/water_order
+TAG=$(date +%Y%m%d_%H%M%S)
+ARCHIVE=$(mktemp /tmp/water2-release.XXXXXX.tar.gz)
+trap 'rm -f "$ARCHIVE"' EXIT
 
-echo "========================================"
-echo " 🚀 Water2 - Safe Deploy Script"
-echo " ⏰ $(date)"
-echo " 📦 Backup tag: ${BACKUP_TAG}"
-echo "========================================"
-echo ""
+cd "$(dirname "$0")"
+npm test
+npm run lint
+npx tsc --noEmit
 
-# ─────────────────────────────────────────
-# STEP 1: Backup ข้อมูล + โค้ดบน Server ก่อน
-# ─────────────────────────────────────────
-echo "📦 [1/4] Backing up server data + code..."
-ssh ${SERVER_USER}@${SERVER_HOST} bash << EOF
-  set -e
-  BACKUP_DIR="${APP_PATH}/backups/${BACKUP_TAG}"
-  mkdir -p "\$BACKUP_DIR"
+tar -czf "$ARCHIVE" app lib prisma/migrations prisma/schema.prisma \
+  package.json package-lock.json .npmrc proxy.ts next.config.ts tsconfig.json \
+  Dockerfile docker-compose.yml .dockerignore deploy.sh public/fonts
 
-  # Backup database
-  if [ -f "${APP_PATH}/prisma/dev.db" ]; then
-    cp "${APP_PATH}/prisma/dev.db" "\$BACKUP_DIR/dev.db.bak"
-    echo "  ✅ Database backed up"
-  else
-    echo "  ⚠️  No database found"
+# The staging archive contains code only. No database, uploads, or .env is transferred.
+scp "$ARCHIVE" "$SERVER:/home/ckan/water2-release-$TAG.tar.gz"
+
+REMOTE_SCRIPT=$(cat <<'REMOTE'
+set -euo pipefail
+tag=$1
+app=$2
+backup=/home/ckan/water2-safety/$tag
+archive=/home/ckan/water2-release-$tag.tar.gz
+install -d -m 700 "$backup"
+image=$(docker inspect water-ordering-system --format '{{.Image}}')
+docker image tag "$image" "water2:before-$tag"
+docker inspect water-ordering-system > "$backup/container-inspect.json"
+cp -p "$app/.env" "$backup/env.bak"
+python3 - "$app/prisma/dev.db" "$backup/database.sqlite" <<'PY'
+import sqlite3, sys
+source = sqlite3.connect(f'file:{sys.argv[1]}?mode=ro', uri=True)
+target = sqlite3.connect(sys.argv[2])
+with target:
+    source.backup(target)
+result = target.execute('PRAGMA quick_check').fetchone()[0]
+source.close(); target.close()
+if result != 'ok': raise SystemExit('Database backup failed integrity check: ' + result)
+PY
+tar -C "$app/public" -czf "$backup/uploads.tar.gz" uploads
+tar -C "$app" --exclude='./node_modules' --exclude='./.next' \
+  --exclude='./prisma/dev.db*' --exclude='./public/uploads' --exclude='./.git' \
+  -czf "$backup/code.tar.gz" .
+chmod 600 "$backup"/*
+sha256sum "$backup/database.sqlite" "$backup/uploads.tar.gz" "$backup/code.tar.gz" > "$backup/SHA256SUMS"
+(cd "$backup" && sha256sum -c SHA256SUMS >/dev/null)
+
+tar -xzf "$archive" -C "$app"
+rm -f "$archive"
+cd "$app"
+docker compose build app
+docker compose stop app
+if ! docker compose run --rm --no-deps app npx prisma migrate deploy; then
+  echo "Migration failed; attempting to restart the existing application." >&2
+  if ! docker compose start app; then
+    echo "Could not restart the existing application; inspect docker logs." >&2
   fi
-
-  # Backup uploads (รูปสลิป)
-  if [ -d "${APP_PATH}/public/uploads" ]; then
-    cp -r "${APP_PATH}/public/uploads" "\$BACKUP_DIR/uploads_bak"
-    echo "  ✅ Uploads backed up"
+  exit 1
+fi
+docker compose up -d --no-deps --no-build app
+for attempt in 1 2 3 4 5 6 7 8 9 10; do
+  if curl -fsS http://127.0.0.1:3000/ >/dev/null; then
+    echo "Deployed successfully; rollback tag: $tag"
+    exit 0
   fi
-
-  # Backup .env
-  if [ -f "${APP_PATH}/.env" ]; then
-    cp "${APP_PATH}/.env" "\$BACKUP_DIR/.env.bak"
-    echo "  ✅ .env backed up"
-  fi
-
-  # Backup CODE snapshot (tar.gz ยกเว้น node_modules/.next/backups)
-  cd "${APP_PATH}"
-  tar --exclude='./node_modules' \
-      --exclude='./.next' \
-      --exclude='./backups' \
-      --exclude='./.git' \
-      --exclude='./prisma/dev.db' \
-      -czf "\$BACKUP_DIR/code_backup.tar.gz" . 2>/dev/null
-  echo "  ✅ Code snapshot backed up → code_backup.tar.gz"
-
-  echo "  📁 Backup saved: \$BACKUP_DIR"
-
-  # เก็บ backup ไว้แค่ 5 รอบล่าสุด
-  BACKUP_COUNT=\$(ls -1 "${APP_PATH}/backups" 2>/dev/null | grep -v last_stable.txt | wc -l)
-  if [ "\$BACKUP_COUNT" -gt 5 ]; then
-    OLDEST=\$(ls -1t "${APP_PATH}/backups" | grep -v last_stable.txt | tail -1)
-    rm -rf "${APP_PATH}/backups/\$OLDEST"
-    echo "  🗑️  Removed old backup: \$OLDEST"
-  fi
-EOF
-echo ""
-
-# ─────────────────────────────────────────
-# STEP 2: Upload ไฟล์ใหม่ขึ้น Server
-# ─────────────────────────────────────────
-echo "📤 [2/4] Uploading files to server..."
-
-scp -r \
-  "${LOCAL_PATH}/app" \
-  "${LOCAL_PATH}/lib" \
-  "${LOCAL_PATH}/middleware.ts" \
-  "${LOCAL_PATH}/next.config.ts" \
-  "${LOCAL_PATH}/package.json" \
-  "${LOCAL_PATH}/tsconfig.json" \
-  "${LOCAL_PATH}/deploy.sh" \
-  "${LOCAL_PATH}/docker-compose.yml" \
-  "${LOCAL_PATH}/Dockerfile" \
-  ${SERVER_USER}@${SERVER_HOST}:${APP_PATH}/
-
-scp "${LOCAL_PATH}/prisma/schema.prisma" \
-  ${SERVER_USER}@${SERVER_HOST}:${APP_PATH}/prisma/
-
-scp -r "${LOCAL_PATH}/prisma/migrations" \
-  ${SERVER_USER}@${SERVER_HOST}:${APP_PATH}/prisma/
-
-echo "  ✅ Files uploaded successfully"
-echo ""
-
-# ─────────────────────────────────────────
-# STEP 3: Set permissions บน Server
-# ─────────────────────────────────────────
-echo "🔒 [3/4] Setting permissions..."
-ssh ${SERVER_USER}@${SERVER_HOST} "chmod +x ${APP_PATH}/deploy.sh && echo '  ✅ deploy.sh is executable'"
-echo ""
-
-# ─────────────────────────────────────────
-# STEP 4: Build & Deploy — ถ้าล้มเหลว = Auto Rollback
-# ─────────────────────────────────────────
-echo "🐳 [4/4] Building and deploying on server..."
-if ssh ${SERVER_USER}@${SERVER_HOST} "cd ${APP_PATH} && bash deploy.sh"; then
-  # บันทึก backup tag นี้เป็น last_stable
-  ssh ${SERVER_USER}@${SERVER_HOST} "echo '${BACKUP_TAG}' > ${APP_PATH}/backups/last_stable.txt"
-  echo ""
-  echo "========================================"
-  echo " ✅ Deploy เสร็จสมบูรณ์!"
-  echo " 🌐 App: http://${SERVER_HOST}:3000"
-  echo " 💾 Backup tag: ${BACKUP_TAG}"
-  echo " 🔄 Rollback: bash /Users/teepakorn_s/Water2/rollback.sh ${BACKUP_TAG}"
-  echo "========================================"
-else
-  echo ""
-  echo "========================================"
-  echo " ❌ Deploy ล้มเหลว! กำลัง Auto Rollback..."
-  echo "========================================"
-  # ──── AUTO ROLLBACK ────
-  ssh ${SERVER_USER}@${SERVER_HOST} bash << ROLLBACK
-    BACKUP_DIR="${APP_PATH}/backups/${BACKUP_TAG}"
-    echo "🛑 Stopping Docker..."
-    cd "${APP_PATH}" && docker compose down || true
-
-    echo "📦 Restoring data..."
-    [ -f "\$BACKUP_DIR/dev.db.bak" ] && cp "\$BACKUP_DIR/dev.db.bak" "${APP_PATH}/prisma/dev.db" && chmod 777 "${APP_PATH}/prisma/dev.db" && echo "  ✅ Database restored"
-    [ -d "\$BACKUP_DIR/uploads_bak" ] && rm -rf "${APP_PATH}/public/uploads" && cp -r "\$BACKUP_DIR/uploads_bak" "${APP_PATH}/public/uploads" && echo "  ✅ Uploads restored"
-    [ -f "\$BACKUP_DIR/.env.bak" ] && cp "\$BACKUP_DIR/.env.bak" "${APP_PATH}/.env" && echo "  ✅ .env restored"
-
-    echo "🔄 Restoring code..."
-    tar -xzf "\$BACKUP_DIR/code_backup.tar.gz" -C "${APP_PATH}" \
-        --exclude='./node_modules' --exclude='./.next' \
-        --exclude='./prisma/dev.db' --exclude='./backups' 2>/dev/null
-    echo "  ✅ Code restored"
-
-    echo "🐳 Restarting with previous code..."
-    cd "${APP_PATH}" && chmod +x deploy.sh && bash deploy.sh
-    echo "  ✅ Previous version back online"
-ROLLBACK
-  echo ""
-  echo "========================================"
-  echo " 🔄 Auto Rollback สำเร็จ — กลับเวอร์ชันก่อนหน้าแล้ว"
-  echo " 🌐 App: http://${SERVER_HOST}:3000"
-  echo "========================================"
+  sleep 2
+done
+echo "Health check failed; rollback tag: $tag" >&2
+exit 1
+REMOTE
+)
+ENCODED=$(printf '%s' "$REMOTE_SCRIPT" | base64 | tr -d '\n')
+if ! ssh -tt "$SERVER" "sudo bash -c 'echo $ENCODED | base64 -d | bash -s -- $TAG $APP'"; then
+  echo "Deploy failed. The verified backup tag is $TAG." >&2
+  echo "If the new container replaced the old one, run: bash rollback.sh $TAG" >&2
   exit 1
 fi

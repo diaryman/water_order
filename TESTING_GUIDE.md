@@ -2,7 +2,7 @@
 
 ## 1. เตรียมเครื่อง
 
-ต้องใช้ Node.js 20 ขึ้นไป, npm, `.env` ที่มี `DATABASE_URL` และฐานข้อมูล SQLite ที่ apply migrations แล้ว ดูขั้นตอนใน [คู่มือติดตั้ง](./DEPLOYMENT.md)
+ต้องใช้ Node.js 22.12 ขึ้นไป, npm, `.env` ที่มี `DATABASE_URL` และฐานข้อมูล SQLite ที่ apply migrations แล้ว ดูขั้นตอนใน [คู่มือติดตั้ง](./DEPLOYMENT.md)
 
 ## 2. ตรวจสอบอัตโนมัติ
 
